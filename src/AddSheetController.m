@@ -1,9 +1,12 @@
 #import "AddSheetController.h"
 #import "Probe.h"
 
-@interface AddSheetController () <NSTextFieldDelegate>
+@interface AddSheetController ()
 @property (strong) NSTextField *nameField, *hostField, *portField, *userField;
-@property (strong) NSTextField *keyPathField, *resultLabel;
+@property (strong) NSTextField *nameLabel, *hostLabel, *portLabel, *userLabel;
+@property (strong) NSTextField *protocolLabel, *authLabel, *passwordLabel;
+@property (strong) NSTextField *keyPathLabel, *passphraseLabel;
+@property (strong) NSTextField *keyPathField, *resultLabel, *connectionNote;
 @property (strong) NSSecureTextField *passwordField, *passphraseField;
 @property (strong) NSPopUpButton *authPopup, *protocolPopup;
 @property (strong) NSButton *saveButton, *testButton;
@@ -15,13 +18,13 @@
 @implementation AddSheetController
 
 - (instancetype)initWithServer:(Server *)existing {
-    NSRect r = NSMakeRect(0, 0, 430, 360);
-    NSWindow *w = [[NSWindow alloc] initWithContentRect:r
-                                              styleMask:NSWindowStyleMaskTitled
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
-    w.title = existing ? @"Edit Server" : @"Add Server";
-    if (self = [super initWithWindow:w]) {
+    NSRect frame = NSMakeRect(0, 0, 560, 610);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.title = existing ? @"Edit Connection" : @"New Connection";
+    if (self = [super initWithWindow:window]) {
         _editing = existing;
         [self buildUI];
         if (existing) [self fillFrom:existing];
@@ -30,227 +33,249 @@
 }
 
 - (void)buildUI {
-    NSView *c = self.window.contentView;
-    CGFloat x = 110, y = 315, w = 290, labW = 100;
-
-    void (^label)(NSString *, CGFloat) = ^(NSString *s, CGFloat yy) {
-        NSTextField *l = [NSTextField labelWithString:s];
-        l.frame = NSMakeRect(18, yy + 3, labW, 20);
-        l.alignment = NSTextAlignmentRight;
-        [c addSubview:l];
+    NSView *content = self.window.contentView;
+    CGFloat left = 24, fullWidth = 512;
+    NSTextField *(^makeLabel)(NSString *, NSRect) = ^NSTextField *(NSString *text, NSRect frame) {
+        NSTextField *label = [NSTextField labelWithString:text];
+        label.frame = frame;
+        label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        label.textColor = NSColor.secondaryLabelColor;
+        [content addSubview:label];
+        return label;
     };
 
-    label(@"Name", y);
+    _nameLabel = makeLabel(@"Connection name", NSMakeRect(left, 565, fullWidth, 18));
     _nameField = [NSTextField textFieldWithString:@""];
-    _nameField.frame = NSMakeRect(x, y, w, 22);
-    _nameField.placeholderString = @"My Server";
-    [c addSubview:_nameField];
+    _nameField.frame = NSMakeRect(left, 535, fullWidth, 24);
+    _nameField.placeholderString = @"For example, Production server";
+    [content addSubview:_nameField];
 
-    y -= 32; label(@"Host", y);
+    _hostLabel = makeLabel(@"Host name or IP address", NSMakeRect(left, 500, fullWidth, 18));
     _hostField = [NSTextField textFieldWithString:@""];
-    _hostField.frame = NSMakeRect(x, y, w, 22);
-    _hostField.placeholderString = @"example.com or 192.168.1.10";
-    [c addSubview:_hostField];
+    _hostField.frame = NSMakeRect(left, 470, fullWidth, 24);
+    _hostField.placeholderString = @"server.example.com";
+    [content addSubview:_hostField];
 
-    y -= 32; label(@"Port", y);
-    _portField = [NSTextField textFieldWithString:@"22"];
-    _portField.frame = NSMakeRect(x, y, 70, 22);
-    [c addSubview:_portField];
-
-    label(@"User", y);
-    _userField = [NSTextField textFieldWithString:@""];
-    _userField.frame = NSMakeRect(x + 85, y, w - 85, 22);
-    _userField.placeholderString = @"root";
-    [c addSubview:_userField];
-
-    y -= 32; label(@"Protocol", y);
-    _protocolPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x, y, 140, 24) pullsDown:NO];
+    CGFloat portX = 376, portWidth = 160;
+    _protocolLabel = makeLabel(@"Protocol", NSMakeRect(left, 435, 330, 18));
+    _portLabel = makeLabel(@"Port", NSMakeRect(portX, 435, portWidth, 18));
+    _protocolPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(left, 405, 330, 26) pullsDown:NO];
     [_protocolPopup addItemsWithTitles:@[@"SSH", @"RDP", @"VNC"]];
-    [_protocolPopup setTarget:self];
-    [_protocolPopup setAction:@selector(protocolChanged:)];
-    [c addSubview:_protocolPopup];
+    _protocolPopup.target = self;
+    _protocolPopup.action = @selector(protocolChanged:);
+    [content addSubview:_protocolPopup];
 
-    y -= 32; label(@"Auth", y);
-    _authPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x, y, 140, 24) pullsDown:NO];
+    _portField = [NSTextField textFieldWithString:@"22"];
+    _portField.frame = NSMakeRect(portX, 405, portWidth, 26);
+    [content addSubview:_portField];
+
+    _userLabel = makeLabel(@"User name", NSMakeRect(left, 370, fullWidth, 18));
+    _userField = [NSTextField textFieldWithString:@""];
+    _userField.frame = NSMakeRect(left, 340, fullWidth, 24);
+    _userField.placeholderString = @"root";
+    [content addSubview:_userField];
+
+    _authLabel = makeLabel(@"SSH authentication", NSMakeRect(left, 305, fullWidth, 18));
+    _authPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(left, 275, fullWidth, 26) pullsDown:NO];
     [_authPopup addItemsWithTitles:@[@"Password", @"SSH key"]];
-    [_authPopup setTarget:self];
-    [_authPopup setAction:@selector(authChanged:)];
-    [c addSubview:_authPopup];
+    _authPopup.target = self;
+    _authPopup.action = @selector(authChanged:);
+    [content addSubview:_authPopup];
 
-    y -= 32; label(@"Password", y);
-    _passwordField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(x, y, w, 22)];
-    [c addSubview:_passwordField];
+    _passwordLabel = makeLabel(@"Password", NSMakeRect(left, 240, fullWidth, 18));
+    _passwordField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(left, 210, fullWidth, 24)];
+    [content addSubview:_passwordField];
 
-    label(@"Key path", y);
+    _keyPathLabel = makeLabel(@"SSH private key", NSMakeRect(left, 240, fullWidth, 18));
     _keyPathField = [NSTextField textFieldWithString:@""];
-    _keyPathField.frame = NSMakeRect(x, y, w, 22);
+    _keyPathField.frame = NSMakeRect(left, 210, fullWidth, 24);
     _keyPathField.placeholderString = @"~/.ssh/id_ed25519";
-    [c addSubview:_keyPathField];
+    [content addSubview:_keyPathField];
 
-    y -= 32; label(@"Key passphrase", y);
-    _passphraseField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(x, y, w, 22)];
-    _passphraseField.placeholderString = @"(optional)";
-    [c addSubview:_passphraseField];
+    _passphraseLabel = makeLabel(@"Key passphrase (optional)", NSMakeRect(left, 175, fullWidth, 18));
+    _passphraseField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(left, 145, fullWidth, 24)];
+    _passphraseField.placeholderString = @"Leave blank if the key has no passphrase";
+    [content addSubview:_passphraseField];
 
-    y -= 44;
+    _connectionNote = [NSTextField wrappingLabelWithString:@""];
+    _connectionNote.frame = NSMakeRect(left, 294, fullWidth, 36);
+    _connectionNote.font = [NSFont systemFontOfSize:12];
+    _connectionNote.textColor = NSColor.secondaryLabelColor;
+    [content addSubview:_connectionNote];
+
     _testButton = [NSButton buttonWithTitle:@"Test Connection" target:self action:@selector(test:)];
-    _testButton.frame = NSMakeRect(x, y, 140, 28);
-    [c addSubview:_testButton];
+    _testButton.frame = NSMakeRect(left, 78, 144, 28);
+    [content addSubview:_testButton];
 
     _resultLabel = [NSTextField wrappingLabelWithString:@""];
-    _resultLabel.frame = NSMakeRect(x + 150, y - 4, w - 150 + 20, 36);
-    _resultLabel.font = [NSFont systemFontOfSize:11.5];
+    _resultLabel.frame = NSMakeRect(180, 72, 356, 40);
+    _resultLabel.font = [NSFont systemFontOfSize:12];
     _resultLabel.textColor = NSColor.secondaryLabelColor;
-    [c addSubview:_resultLabel];
+    [content addSubview:_resultLabel];
 
-    y -= 42;
-    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)];
-    cancel.frame = NSMakeRect(430 - 185, y, 82, 30);
-    cancel.keyEquivalent = @"\e";
-    [c addSubview:cancel];
+    NSBox *separator = [[NSBox alloc] initWithFrame:NSMakeRect(left, 62, fullWidth, 1)];
+    separator.boxType = NSBoxSeparator;
+    [content addSubview:separator];
 
-    _saveButton = [NSButton buttonWithTitle:@"Save" target:self action:@selector(save:)];
-    _saveButton.frame = NSMakeRect(430 - 95, y, 82, 30);
+    NSButton *cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)];
+    cancelButton.frame = NSMakeRect(332, 20, 78, 30);
+    cancelButton.keyEquivalent = @"\e";
+    [content addSubview:cancelButton];
+
+    _saveButton = [NSButton buttonWithTitle:@"Save Connection" target:self action:@selector(save:)];
+    _saveButton.frame = NSMakeRect(420, 20, 116, 30);
     _saveButton.keyEquivalent = @"\r";
     _saveButton.bezelColor = NSColor.controlAccentColor;
-    [c addSubview:_saveButton];
+    [content addSubview:_saveButton];
+
     [self protocolChanged:nil];
 }
 
-- (void)fillFrom:(Server *)s {
-    _nameField.stringValue = s.name ?: @"";
-    _hostField.stringValue = s.host ?: @"";
-    _portField.stringValue = [NSString stringWithFormat:@"%ld", (long)(s.port ?: 22)];
-    _userField.stringValue = s.user ?: @"root";
-    [_protocolPopup selectItemWithTitle:s.protocol ?: @"SSH"];
+- (void)fillFrom:(Server *)server {
+    _nameField.stringValue = server.name ?: @"";
+    _hostField.stringValue = server.host ?: @"";
+    _userField.stringValue = server.user ?: @"";
+    if ([_protocolPopup indexOfItemWithTitle:server.protocol] != -1)
+        [_protocolPopup selectItemWithTitle:server.protocol];
+    NSInteger defaultPort = _protocolPopup.indexOfSelectedItem == 1 ? 3389
+        : (_protocolPopup.indexOfSelectedItem == 2 ? 5900 : 22);
+    _portField.stringValue = [NSString stringWithFormat:@"%ld", (long)(server.port ?: defaultPort)];
     [self protocolChanged:nil];
-    [_authPopup selectItemAtIndex:s.usePassword ? 0 : 1];
-    _passwordField.stringValue = [s passwordPlain] ?: @"";
-    _keyPathField.stringValue = s.keyPath ?: @"";
-    _passphraseField.stringValue = [s passphrasePlain] ?: @"";
+    [_authPopup selectItemAtIndex:server.usePassword ? 0 : 1];
+    _passwordField.stringValue = [server passwordPlain] ?: @"";
+    _keyPathField.stringValue = server.keyPath ?: @"";
+    _passphraseField.stringValue = [server passphrasePlain] ?: @"";
     [self authChanged:nil];
 }
 
 - (void)protocolChanged:(id)sender {
-    NSInteger protocolIndex = _protocolPopup.indexOfSelectedItem;
-    BOOL ssh = protocolIndex == 0;
-    NSInteger defaultPort = ssh ? 22 : (protocolIndex == 1 ? 3389 : 5900);
+    NSInteger index = _protocolPopup.indexOfSelectedItem;
+    BOOL ssh = index == 0;
+    NSInteger defaultPort = ssh ? 22 : (index == 1 ? 3389 : 5900);
     NSInteger currentPort = _portField.stringValue.integerValue;
     if (currentPort == 22 || currentPort == 3389 || currentPort == 5900)
         _portField.stringValue = [NSString stringWithFormat:@"%ld", (long)defaultPort];
 
-    for (NSView *v in self.window.contentView.subviews) {
-        if ([v isKindOfClass:NSTextField.class]) {
-            NSString *text = [(NSTextField *)v stringValue];
-            if ([text isEqualToString:@"Auth"]) v.hidden = !ssh;
-            if ([text isEqualToString:@"Password"]) v.hidden = !ssh || _authPopup.indexOfSelectedItem != 0;
-            if ([text isEqualToString:@"Key path"]) v.hidden = !ssh || _authPopup.indexOfSelectedItem == 0;
-            if ([text isEqualToString:@"Key passphrase"]) v.hidden = !ssh || _authPopup.indexOfSelectedItem == 0;
-            if ([text isEqualToString:@"User"]) v.hidden = protocolIndex == 2;
-        }
-    }
-    _userField.hidden = protocolIndex == 2;
+    _userLabel.hidden = index == 2;
+    _userField.hidden = index == 2;
+    _connectionNote.hidden = ssh;
+    _connectionNote.stringValue = index == 1
+        ? @"RDP authentication is handled by the remote desktop client."
+        : @"VNC authentication is handled by your VNC viewer; Server Box Lite does not save its password.";
     [self authChanged:nil];
 }
 
 - (void)authChanged:(id)sender {
-    BOOL ssh = (_protocolPopup.indexOfSelectedItem == 0);
-    BOOL pw = (_authPopup.indexOfSelectedItem == 0);
+    BOOL ssh = _protocolPopup.indexOfSelectedItem == 0;
+    BOOL password = _authPopup.indexOfSelectedItem == 0;
+    _authLabel.hidden = !ssh;
     _authPopup.hidden = !ssh;
-    _passwordField.hidden = !ssh || !pw;
-    _keyPathField.hidden = !ssh || pw;
-    _passphraseField.hidden = !ssh || pw;
-    // label swap: hide the inactive label by walking siblings is fussy; simplest: repurpose labels
-    // find labels: they were added in order; we set them hidden via tags
-    for (NSView *v in self.window.contentView.subviews) {
-        if ([v isKindOfClass:NSTextField.class] && v != _nameField && v != _hostField &&
-            v != _portField && v != _userField && v != _keyPathField && v != _resultLabel) {
-            // this is one of the right-aligned labels
-            NSString *t = [(NSTextField *)v stringValue];
-            if ([t isEqualToString:@"Auth"]) v.hidden = !ssh;
-            if ([t isEqualToString:@"Password"]) v.hidden = !ssh || !pw;
-            if ([t isEqualToString:@"Key path"]) v.hidden = !ssh || pw;
-            if ([t isEqualToString:@"Key passphrase"]) v.hidden = !ssh || pw;
-            if ([t isEqualToString:@"User"]) v.hidden = _protocolPopup.indexOfSelectedItem == 2;
-        }
-    }
+    _passwordLabel.hidden = !ssh || !password;
+    _passwordField.hidden = !ssh || !password;
+    _keyPathLabel.hidden = !ssh || password;
+    _keyPathField.hidden = !ssh || password;
+    _passphraseLabel.hidden = !ssh || password;
+    _passphraseField.hidden = !ssh || password;
 }
 
 - (Server *)collectServer {
     NSString *host = [_hostField.stringValue stringByTrimmingCharactersInSet:
-                      [NSCharacterSet whitespaceCharacterSet]];
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!host.length) {
         _resultLabel.textColor = NSColor.systemRedColor;
-        _resultLabel.stringValue = @"Host is required.";
+        _resultLabel.stringValue = @"Enter a host name or IP address.";
+        [self.window makeFirstResponder:_hostField];
         return nil;
     }
-    NSInteger port = _portField.stringValue.integerValue;
+
+    NSString *portText = [_portField.stringValue stringByTrimmingCharactersInSet:
+                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+    NSInteger port = portText.integerValue;
+    if (!portText.length || [portText rangeOfCharacterFromSet:nonDigits].location != NSNotFound ||
+        port < 1 || port > 65535) {
+        _resultLabel.textColor = NSColor.systemRedColor;
+        _resultLabel.stringValue = @"Enter a valid port number from 1 to 65535.";
+        [self.window makeFirstResponder:_portField];
+        return nil;
+    }
+
     NSInteger protocolIndex = _protocolPopup.indexOfSelectedItem;
     BOOL ssh = protocolIndex == 0;
-    if (port <= 0 || port > 65535) port = ssh ? 22 : (protocolIndex == 1 ? 3389 : 5900);
+    Server *server = _editing ?: [[Server alloc] init];
+    server.protocol = ssh ? @"SSH" : (protocolIndex == 1 ? @"RDP" : @"VNC");
+    NSString *name = [_nameField.stringValue stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    server.name = name.length ? name : host;
+    server.host = host;
+    server.port = port;
+    NSString *user = [_userField.stringValue stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    server.user = protocolIndex == 2 ? @"" : (user.length ? user : @"root");
+    server.usePassword = ssh && (_authPopup.indexOfSelectedItem == 0);
+    server.keyPath = [_keyPathField.stringValue stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
 
-    Server *s = _editing ?: [[Server alloc] init];
-    s.protocol = ssh ? @"SSH" : (protocolIndex == 1 ? @"RDP" : @"VNC");
-    s.name = _nameField.stringValue.length ? _nameField.stringValue : host;
-    s.host = host;
-    s.port = port;
-    s.user = protocolIndex == 2 ? @"" : (_userField.stringValue.length ? _userField.stringValue : @"root");
-    s.usePassword = ssh && (_authPopup.indexOfSelectedItem == 0);
-    s.keyPath = _keyPathField.stringValue ?: @"";
     if (!ssh) {
-        [s setPasswordPlain:@""];
-        [s setPassphrasePlain:@""];
-        s.keyPath = @"";
+        [server setPasswordPlain:@""];
+        [server setPassphrasePlain:@""];
+        server.keyPath = @"";
     } else {
-        // Only overwrite stored secrets when the user typed something (allows keeping old value in edit mode)
-        if (_passwordField.stringValue.length || s.usePassword) [s setPasswordPlain:_passwordField.stringValue];
-        if (_passphraseField.stringValue.length || !s.usePassword) [s setPassphrasePlain:_passphraseField.stringValue];
-        if (!s.usePassword) [s setPasswordPlain:@""];
-        if (s.usePassword) [s setPassphrasePlain:@""];
+        if (_passwordField.stringValue.length || server.usePassword)
+            [server setPasswordPlain:_passwordField.stringValue];
+        if (_passphraseField.stringValue.length || !server.usePassword)
+            [server setPassphrasePlain:_passphraseField.stringValue];
+        if (!server.usePassword) [server setPasswordPlain:@""];
+        if (server.usePassword) [server setPassphrasePlain:@""];
     }
-    return s;
+    return server;
 }
 
 - (void)test:(id)sender {
-    Server *s = [self collectServer];
-    if (!s) return;
+    Server *server = [self collectServer];
+    if (!server) return;
     _testButton.enabled = NO;
     _resultLabel.textColor = NSColor.secondaryLabelColor;
-    _resultLabel.stringValue = @"Testing…";
-    __weak typeof(self) wself = self;
-    [Probe testServer:s done:^(ServerStats *st) {
-        __strong typeof(wself) slf = wself;
-        if (!slf) return;
-        slf.testButton.enabled = YES;
-        if (st.online) {
-            slf.resultLabel.textColor = NSColor.systemGreenColor;
-            slf.resultLabel.stringValue = [NSString stringWithFormat:@"OK — %@%@",
-                                           st.osLabel ?: @"connected",
-                                           st.memTotal ? [NSString stringWithFormat:@" · %@ RAM",
-                                                          SBFormatBytes(st.memTotal)] : @""];
+    _resultLabel.stringValue = @"Testing connection…";
+    __weak typeof(self) weakSelf = self;
+    [Probe testServer:server done:^(ServerStats *stats) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.testButton.enabled = YES;
+        if (!stats.online) {
+            self.resultLabel.textColor = NSColor.systemRedColor;
+            self.resultLabel.stringValue = stats.err ?: @"Connection failed.";
         } else {
-            slf.resultLabel.textColor = NSColor.systemRedColor;
-            slf.resultLabel.stringValue = st.err ?: @"failed";
+            self.resultLabel.textColor = NSColor.systemGreenColor;
+            if ([server.protocol isEqualToString:@"VNC"])
+                self.resultLabel.stringValue = @"VNC service detected.";
+            else if ([server.protocol isEqualToString:@"RDP"])
+                self.resultLabel.stringValue = @"RDP port is reachable.";
+            else
+                self.resultLabel.stringValue = [NSString stringWithFormat:@"Connected — %@%@",
+                    stats.osLabel ?: @"SSH",
+                    stats.memTotal ? [NSString stringWithFormat:@" · %@ RAM",
+                                      SBFormatBytes(stats.memTotal)] : @""];
         }
     }];
 }
 
 - (void)save:(id)sender {
-    Server *s = [self collectServer];
-    if (!s) return;
-    void (^cb)(Server *) = _onSave;
+    Server *server = [self collectServer];
+    if (!server) return;
+    void (^callback)(Server *) = _onSave;
     [self.window.sheetParent endSheet:self.window];
-    if (cb) cb(s);
+    if (callback) callback(server);
 }
 
 - (void)cancel:(id)sender {
-    void (^cb)(void) = _onCancel;
+    void (^callback)(void) = _onCancel;
     [self.window.sheetParent endSheet:self.window];
-    if (cb) cb();
+    if (callback) callback();
 }
 
 - (void)beginSheetInWindow:(NSWindow *)window
-                    onSave:(void (^)(Server *srv))onSave
+                    onSave:(void (^)(Server *server))onSave
                   onCancel:(void (^)(void))onCancel {
     _onSave = onSave;
     _onCancel = onCancel;

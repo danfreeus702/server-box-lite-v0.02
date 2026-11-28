@@ -20,7 +20,7 @@ workflow with rendering that works on this machine.
 - **Connection editor** — clearly labeled fields, protocol-aware defaults, and
   host/port validation before saving
 - **SSH, RDP, and VNC connections** — choose a protocol in the add/edit sheet;
-  RDP/VNC open in a registered macOS client and VNC verifies the RFB handshake
+  use Connect to open RDP/VNC in a registered macOS client; VNC verifies the RFB handshake
 - **Remmina-inspired layout** — searchable connection sidebar, overview header,
   dashboard and terminal tabs
 - **Auth** — SSH key or password (password via OpenSSH askpass; stored

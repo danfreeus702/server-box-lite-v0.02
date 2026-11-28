@@ -410,7 +410,8 @@ static BOOL SBTCPReachable(NSString *host, NSInteger port, NSString *expectedBan
 }
 
 + (void)testServer:(Server *)srv done:(ProbeDone)done {
-    if ([[srv.protocol uppercaseString] isEqualToString:@"RDP"]) {
+    NSString *protocol = [srv.protocol uppercaseString];
+    if ([protocol isEqualToString:@"RDP"] || [protocol isEqualToString:@"VNC"]) {
         [self probeServer:srv done:done];
         return;
     }

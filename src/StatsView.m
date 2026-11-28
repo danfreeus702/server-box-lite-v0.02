@@ -81,7 +81,7 @@ static NSColor *SBAccent(double frac) {
     ServerStats *st = (self.stats && self.stats.online) ? self.stats : nil;
     if (![protocol isEqualToString:@"SSH"]) {
         NSString *message = st
-            ? [NSString stringWithFormat:@"%@ service responded on port %ld. Select this connection to open your remote client.",
+            ? [NSString stringWithFormat:@"%@ service responded on port %ld. Use Connect to open your remote client.",
                protocol, (long)self.server.port]
             : [NSString stringWithFormat:@"Check the host and port, and make sure the %@ service is running.",
                protocol];

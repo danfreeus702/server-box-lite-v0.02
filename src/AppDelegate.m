@@ -23,6 +23,8 @@
 @property (strong) NSSearchField *searchField;
 @property (strong) NSTextField *detailTitle;
 @property (strong) NSTextField *detailStatus;
+@property (strong) AddSheetController *connectionSheet;
+@property (strong) NSButton *connectButton;
 @property (nonatomic) NSInteger selectedIndex;
 @property (nonatomic) BOOL detailIsTerminal;
 @end
@@ -157,6 +159,11 @@
     _detailTabs.autoresizingMask = NSViewMinYMargin;
     _detailTabs.selectedSegment = 0;
     [detail addSubview:_detailTabs];
+
+    _connectButton = [NSButton buttonWithTitle:@"Open Terminal" target:self action:@selector(connectSelected:)];
+    _connectButton.frame = NSMakeRect(244, 8, 138, 26);
+    _connectButton.enabled = NO;
+    [detail addSubview:_connectButton];
 
     NSTextField *ivLabel = [NSTextField labelWithString:@"Auto-refresh:"];
     ivLabel.font = [NSFont systemFontOfSize:11.5];
@@ -321,14 +328,6 @@
     for (NSInteger i = 0; i < (NSInteger)_servers.count; i++) {
         if ([_servers[i].uid isEqualToString:selected.uid]) {
             [self selectServer:i];
-            Server *server = _servers[i];
-            if ([[server.protocol uppercaseString] isEqualToString:@"RDP"]) {
-                [self openRDP:server];
-                return;
-            } else if ([[server.protocol uppercaseString] isEqualToString:@"VNC"]) {
-                [self openVNC:server];
-                return;
-            }
             break;
         }
     }
@@ -341,6 +340,10 @@
     for (NSInteger i = 0; i < (NSInteger)_servers.count; i++) {
         if ([_servers[i].uid isEqualToString:selected.uid]) {
             [self selectServer:i];
+            if (![[selected.protocol uppercaseString] isEqualToString:@"SSH"]) {
+                [self connectSelected:nil];
+                return;
+            }
             break;
         }
     }
@@ -358,6 +361,7 @@
         _statsView.stats = nil;
         _detailTitle.stringValue = @"Server overview";
         _detailStatus.stringValue = @"No connection selected";
+        _connectButton.enabled = NO;
         [_statsView reload];
         return;
     }
@@ -365,6 +369,9 @@
     Server *s = _servers[row];
     _detailTitle.stringValue = s.name ?: s.host;
     NSString *protocol = [s.protocol uppercaseString] ?: @"SSH";
+    _connectButton.enabled = YES;
+    [_connectButton setTitle:[protocol isEqualToString:@"SSH"] ? @"Open Terminal"
+                           : [NSString stringWithFormat:@"Connect %@", protocol]];
     if ([protocol isEqualToString:@"SSH"]) {
         _detailStatus.stringValue = [NSString stringWithFormat:@"%@ · %@",
                                      s.host, s.usePassword ? @"password" : @"SSH key"];
@@ -376,7 +383,16 @@
     _statsView.server = s;
     _statsView.stats = _stats[s.uid];
     [_statsView reload];
-    if (_detailIsTerminal) [self ensureSessionFor:s];
+    if (_detailIsTerminal) {
+        if ([protocol isEqualToString:@"SSH"]) {
+            [self ensureSessionFor:s];
+        } else {
+            _detailTabs.selectedSegment = 0;
+            _detailIsTerminal = NO;
+            _termView.hidden = YES;
+            _statsView.hidden = NO;
+        }
+    }
 }
 
 - (void)tabChanged:(id)sender {
@@ -387,24 +403,14 @@
     _statsView.hidden = term;
     if (term) {
         Server *s = (_selectedIndex >= 0 && _selectedIndex < (NSInteger)_servers.count) ? _servers[_selectedIndex] : nil;
-        if (s) {
-            if ([[s.protocol uppercaseString] isEqualToString:@"RDP"]) {
-                [self openRDP:s];
-                _detailTabs.selectedSegment = 0;
-                _detailIsTerminal = NO;
-                _termView.hidden = YES;
-                _statsView.hidden = NO;
-                return;
-            } else if ([[s.protocol uppercaseString] isEqualToString:@"VNC"]) {
-                [self openVNC:s];
-                _detailTabs.selectedSegment = 0;
-                _detailIsTerminal = NO;
-                _termView.hidden = YES;
-                _statsView.hidden = NO;
-                return;
-            }
-            [self ensureSessionFor:s];
+        if (s && ![[s.protocol uppercaseString] isEqualToString:@"SSH"]) {
+            _detailTabs.selectedSegment = 0;
+            _detailIsTerminal = NO;
+            _termView.hidden = YES;
+            _statsView.hidden = NO;
+            return;
         }
+        if (s) [self ensureSessionFor:s];
         [_window makeFirstResponder:_termView];
     }
 }
@@ -423,6 +429,29 @@
 }
 
 #pragma mark - actions
+
+- (void)connectSelected:(id)sender {
+    if (_selectedIndex < 0 || _selectedIndex >= (NSInteger)_servers.count) return;
+    Server *server = _servers[_selectedIndex];
+    NSString *protocol = [server.protocol uppercaseString];
+    if ([protocol isEqualToString:@"RDP"]) {
+        [self openRDP:server];
+    } else if ([protocol isEqualToString:@"VNC"]) {
+        [self openVNC:server];
+    } else {
+        _detailTabs.selectedSegment = 1;
+        [self tabChanged:_detailTabs];
+    }
+}
+
+- (void)releaseConnectionSheetAfterDismissal:(AddSheetController *)sheet {
+    __weak typeof(self) weakSelf = self;
+    __weak AddSheetController *weakSheet = sheet;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (weakSelf.connectionSheet == weakSheet)
+            weakSelf.connectionSheet = nil;
+    });
+}
 
 - (void)openRDP:(Server *)server {
     NSString *address = [NSString stringWithFormat:@"full%%20address=s%%3A%@%%3A%ld",
@@ -471,29 +500,43 @@
 
 - (void)addServer:(id)sender {
     AddSheetController *sheet = [[AddSheetController alloc] initWithServer:nil];
+    self.connectionSheet = sheet;
     __weak typeof(self) wself = self;
+    __weak AddSheetController *weakSheet = sheet;
     [sheet beginSheetInWindow:_window
                        onSave:^(Server *srv) {
-        [wself.servers addObject:srv];
-        [[Store shared] saveServers:wself.servers];
-        [wself rebuildTable];
-        [wself.table selectRowIndexes:[NSIndexSet indexSetWithIndex:wself.servers.count - 1]
+        __strong typeof(wself) strongSelf = wself;
+        if (!strongSelf) return;
+        [strongSelf.servers addObject:srv];
+        [[Store shared] saveServers:strongSelf.servers];
+        [strongSelf rebuildTable];
+        [strongSelf.table selectRowIndexes:[NSIndexSet indexSetWithIndex:strongSelf.servers.count - 1]
                  byExtendingSelection:NO];
-        [wself probeServer:srv];
-    } onCancel:nil];
+        [strongSelf probeServer:srv];
+        [strongSelf releaseConnectionSheetAfterDismissal:weakSheet];
+    } onCancel:^{
+        [wself releaseConnectionSheetAfterDismissal:weakSheet];
+    }];
 }
 
 - (void)editSelectedServer {
     if (_selectedIndex < 0 || _selectedIndex >= (NSInteger)_servers.count) return;
     Server *s = _servers[_selectedIndex];
     AddSheetController *sheet = [[AddSheetController alloc] initWithServer:s];
+    self.connectionSheet = sheet;
     __weak typeof(self) wself = self;
+    __weak AddSheetController *weakSheet = sheet;
     [sheet beginSheetInWindow:_window
                        onSave:^(Server *srv) {
-        [[Store shared] saveServers:wself.servers];
-        [wself rebuildTable];
-        [wself probeServer:srv];
-    } onCancel:nil];
+        __strong typeof(wself) strongSelf = wself;
+        if (!strongSelf) return;
+        [[Store shared] saveServers:strongSelf.servers];
+        [strongSelf rebuildTable];
+        [strongSelf probeServer:srv];
+        [strongSelf releaseConnectionSheetAfterDismissal:weakSheet];
+    } onCancel:^{
+        [wself releaseConnectionSheetAfterDismissal:weakSheet];
+    }];
 }
 
 - (void)deleteServer:(id)sender {

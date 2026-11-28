@@ -65,7 +65,7 @@
 
     y -= 32; label(@"Protocol", y);
     _protocolPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x, y, 140, 24) pullsDown:NO];
-    [_protocolPopup addItemsWithTitles:@[@"SSH", @"RDP"]];
+    [_protocolPopup addItemsWithTitles:@[@"SSH", @"RDP", @"VNC"]];
     [_protocolPopup setTarget:self];
     [_protocolPopup setAction:@selector(protocolChanged:)];
     [c addSubview:_protocolPopup];
@@ -114,6 +114,7 @@
     _saveButton.keyEquivalent = @"\r";
     _saveButton.bezelColor = NSColor.controlAccentColor;
     [c addSubview:_saveButton];
+    [self protocolChanged:nil];
 }
 
 - (void)fillFrom:(Server *)s {
@@ -131,30 +132,34 @@
 }
 
 - (void)protocolChanged:(id)sender {
-    BOOL rdp = (_protocolPopup.indexOfSelectedItem == 1);
-    if (rdp && (_portField.stringValue.integerValue == 22 || !_portField.stringValue.length))
-        _portField.stringValue = @"3389";
-    if (!rdp && (_portField.stringValue.integerValue == 3389))
-        _portField.stringValue = @"22";
+    NSInteger protocolIndex = _protocolPopup.indexOfSelectedItem;
+    BOOL ssh = protocolIndex == 0;
+    NSInteger defaultPort = ssh ? 22 : (protocolIndex == 1 ? 3389 : 5900);
+    NSInteger currentPort = _portField.stringValue.integerValue;
+    if (currentPort == 22 || currentPort == 3389 || currentPort == 5900)
+        _portField.stringValue = [NSString stringWithFormat:@"%ld", (long)defaultPort];
 
     for (NSView *v in self.window.contentView.subviews) {
         if ([v isKindOfClass:NSTextField.class]) {
             NSString *text = [(NSTextField *)v stringValue];
-            if ([text isEqualToString:@"Auth"] || [text isEqualToString:@"Password"] ||
-                [text isEqualToString:@"Key path"] || [text isEqualToString:@"Key passphrase"])
-                v.hidden = rdp;
+            if ([text isEqualToString:@"Auth"]) v.hidden = !ssh;
+            if ([text isEqualToString:@"Password"]) v.hidden = !ssh || _authPopup.indexOfSelectedItem != 0;
+            if ([text isEqualToString:@"Key path"]) v.hidden = !ssh || _authPopup.indexOfSelectedItem == 0;
+            if ([text isEqualToString:@"Key passphrase"]) v.hidden = !ssh || _authPopup.indexOfSelectedItem == 0;
+            if ([text isEqualToString:@"User"]) v.hidden = protocolIndex == 2;
         }
     }
-    _authPopup.hidden = rdp;
-    _passwordField.hidden = rdp;
-    _keyPathField.hidden = rdp;
-    _passphraseField.hidden = rdp;
+    _userField.hidden = protocolIndex == 2;
+    [self authChanged:nil];
 }
 
 - (void)authChanged:(id)sender {
+    BOOL ssh = (_protocolPopup.indexOfSelectedItem == 0);
     BOOL pw = (_authPopup.indexOfSelectedItem == 0);
-    _passwordField.hidden = !pw;
-    _keyPathField.hidden = pw;
+    _authPopup.hidden = !ssh;
+    _passwordField.hidden = !ssh || !pw;
+    _keyPathField.hidden = !ssh || pw;
+    _passphraseField.hidden = !ssh || pw;
     // label swap: hide the inactive label by walking siblings is fussy; simplest: repurpose labels
     // find labels: they were added in order; we set them hidden via tags
     for (NSView *v in self.window.contentView.subviews) {
@@ -162,9 +167,11 @@
             v != _portField && v != _userField && v != _keyPathField && v != _resultLabel) {
             // this is one of the right-aligned labels
             NSString *t = [(NSTextField *)v stringValue];
-            if ([t isEqualToString:@"Password"]) v.hidden = !pw;
-            if ([t isEqualToString:@"Key path"]) v.hidden = pw;
-            if ([t isEqualToString:@"Key passphrase"]) v.hidden = pw;
+            if ([t isEqualToString:@"Auth"]) v.hidden = !ssh;
+            if ([t isEqualToString:@"Password"]) v.hidden = !ssh || !pw;
+            if ([t isEqualToString:@"Key path"]) v.hidden = !ssh || pw;
+            if ([t isEqualToString:@"Key passphrase"]) v.hidden = !ssh || pw;
+            if ([t isEqualToString:@"User"]) v.hidden = _protocolPopup.indexOfSelectedItem == 2;
         }
     }
 }
@@ -178,22 +185,29 @@
         return nil;
     }
     NSInteger port = _portField.stringValue.integerValue;
-    BOOL rdp = (_protocolPopup.indexOfSelectedItem == 1);
-    if (port <= 0 || port > 65535) port = rdp ? 3389 : 22;
+    NSInteger protocolIndex = _protocolPopup.indexOfSelectedItem;
+    BOOL ssh = protocolIndex == 0;
+    if (port <= 0 || port > 65535) port = ssh ? 22 : (protocolIndex == 1 ? 3389 : 5900);
 
     Server *s = _editing ?: [[Server alloc] init];
-    s.protocol = rdp ? @"RDP" : @"SSH";
+    s.protocol = ssh ? @"SSH" : (protocolIndex == 1 ? @"RDP" : @"VNC");
     s.name = _nameField.stringValue.length ? _nameField.stringValue : host;
     s.host = host;
     s.port = port;
-    s.user = _userField.stringValue.length ? _userField.stringValue : @"root";
-    s.usePassword = (_authPopup.indexOfSelectedItem == 0);
+    s.user = protocolIndex == 2 ? @"" : (_userField.stringValue.length ? _userField.stringValue : @"root");
+    s.usePassword = ssh && (_authPopup.indexOfSelectedItem == 0);
     s.keyPath = _keyPathField.stringValue ?: @"";
-    // Only overwrite stored secrets when the user typed something (allows keeping old value in edit mode)
-    if (_passwordField.stringValue.length || s.usePassword) [s setPasswordPlain:_passwordField.stringValue];
-    if (_passphraseField.stringValue.length || !s.usePassword) [s setPassphrasePlain:_passphraseField.stringValue];
-    if (!s.usePassword) [s setPasswordPlain:@""];
-    if (s.usePassword) [s setPassphrasePlain:@""];
+    if (!ssh) {
+        [s setPasswordPlain:@""];
+        [s setPassphrasePlain:@""];
+        s.keyPath = @"";
+    } else {
+        // Only overwrite stored secrets when the user typed something (allows keeping old value in edit mode)
+        if (_passwordField.stringValue.length || s.usePassword) [s setPasswordPlain:_passwordField.stringValue];
+        if (_passphraseField.stringValue.length || !s.usePassword) [s setPassphrasePlain:_passphraseField.stringValue];
+        if (!s.usePassword) [s setPasswordPlain:@""];
+        if (s.usePassword) [s setPassphrasePlain:@""];
+    }
     return s;
 }
 

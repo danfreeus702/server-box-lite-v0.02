@@ -5,6 +5,10 @@
 #import <arpa/inet.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import <errno.h>
+#import <sys/select.h>
+#import <sys/time.h>
+#import <string.h>
 
 #pragma mark - Remote probe script (POSIX sh, portable across Linux/macOS/BSD)
 
@@ -325,7 +329,8 @@ static void SBAddDisk(ServerStats *st, unsigned long long total, unsigned long l
 
 @end
 
-static BOOL SBTCPReachable(NSString *host, NSInteger port) {
+static BOOL SBTCPReachable(NSString *host, NSInteger port, NSString *expectedBanner) {
+    if (!host.length || port <= 0 || port > 65535) return NO;
     struct addrinfo hints = {0}, *info = NULL;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -354,6 +359,15 @@ static BOOL SBTCPReachable(NSString *host, NSInteger port) {
                     reachable = YES;
             }
         }
+        if (reachable && expectedBanner.length) {
+            if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+            struct timeval timeout = {.tv_sec = 2, .tv_usec = 0};
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            char banner[4];
+            ssize_t count = recv(fd, banner, sizeof(banner), MSG_WAITALL);
+            reachable = count == sizeof(banner) &&
+                memcmp(banner, expectedBanner.UTF8String, sizeof(banner)) == 0;
+        }
         close(fd);
         if (reachable) break;
     }
@@ -366,13 +380,27 @@ static BOOL SBTCPReachable(NSString *host, NSInteger port) {
 + (void)probeServer:(Server *)srv done:(ProbeDone)done {
     if ([[srv.protocol uppercaseString] isEqualToString:@"RDP"]) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            BOOL reachable = SBTCPReachable(srv.host, srv.port ?: 3389);
+            BOOL reachable = SBTCPReachable(srv.host, srv.port ?: 3389, nil);
             dispatch_async(dispatch_get_main_queue(), ^{
                 ServerStats *st = [[ServerStats alloc] init];
                 st.online = reachable;
                 st.hostLabel = srv.host;
                 st.osLabel = @"RDP";
                 st.err = reachable ? nil : @"RDP port is not reachable";
+                if (done) done(st);
+            });
+        });
+        return;
+    }
+    if ([[srv.protocol uppercaseString] isEqualToString:@"VNC"]) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            BOOL reachable = SBTCPReachable(srv.host, srv.port ?: 5900, @"RFB ");
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ServerStats *st = [[ServerStats alloc] init];
+                st.online = reachable;
+                st.hostLabel = srv.host;
+                st.osLabel = @"VNC";
+                st.err = reachable ? nil : @"VNC service did not return an RFB handshake";
                 if (done) done(st);
             });
         });

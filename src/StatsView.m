@@ -46,8 +46,11 @@ static NSColor *SBAccent(double frac) {
     // Title
     [[NSString stringWithFormat:@"%@", self.server.name] drawAtPoint:NSMakePoint(pad, y) withAttributes:h1];
     y += 30;
-    NSString *conn = [NSString stringWithFormat:@"%@@%@:%ld",
-                      self.server.user, self.server.host, (long)self.server.port];
+    NSString *protocol = [self.server.protocol uppercaseString] ?: @"SSH";
+    NSString *conn = [protocol isEqualToString:@"SSH"]
+        ? [NSString stringWithFormat:@"%@@%@:%ld",
+           self.server.user.length ? self.server.user : @"root", self.server.host, (long)self.server.port]
+        : [NSString stringWithFormat:@"%@ · %@:%ld", protocol, self.server.host, (long)self.server.port];
     [conn drawAtPoint:NSMakePoint(pad, y) withAttributes:h2];
     y += 34;
 
@@ -76,6 +79,15 @@ static NSColor *SBAccent(double frac) {
     y += 34;
 
     ServerStats *st = (self.stats && self.stats.online) ? self.stats : nil;
+    if (![protocol isEqualToString:@"SSH"]) {
+        NSString *message = st
+            ? [NSString stringWithFormat:@"%@ service responded on port %ld. Select this connection to open your remote client.",
+               protocol, (long)self.server.port]
+            : [NSString stringWithFormat:@"Check the host and port, and make sure the %@ service is running.",
+               protocol];
+        [message drawAtPoint:NSMakePoint(pad, y + 6) withAttributes:sub];
+        return;
+    }
     if (!st) {
         if (self.stats.err.length && !self.probing) {
             [@"Verify the host, port, user and credentials (double-click to edit)."

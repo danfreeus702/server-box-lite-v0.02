@@ -17,7 +17,8 @@ workflow with rendering that works on this machine.
 ## Features
 
 - **Server list** — add/edit/remove servers (name, host, port, user)
-- **SSH and RDP connections** — choose either protocol in the add/edit sheet
+- **SSH, RDP, and VNC connections** — choose a protocol in the add/edit sheet;
+  RDP/VNC open in a registered macOS client and VNC verifies the RFB handshake
 - **Remmina-inspired layout** — searchable connection sidebar, overview header,
   dashboard and terminal tabs
 - **Auth** — SSH key or password (password via OpenSSH askpass; stored
@@ -51,6 +52,10 @@ Click **＋**, fill in host/port/user, choose auth:
 - **Password**: stored as described above
 
 Use **Test Connection** to verify before saving.
+
+RDP and VNC connections use the system app registered for `rdp://` or `vnc://`.
+VNC credentials are entered in the selected VNC viewer and are not stored by
+Server Box Lite.
 
 ## Rebuilding from source
 

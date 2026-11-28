@@ -7,13 +7,18 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         Server *s = [[Server alloc] init];
         s.name = @"test";
-        BOOL rdpTest = argc > 1 && [[NSString stringWithUTF8String:argv[1]] isEqualToString:@"rdp"];
-        s.protocol = rdpTest ? @"RDP" : @"SSH";
-        s.host = @"127.0.0.1";
-        s.port = rdpTest ? 3389 : 22;
-        s.user = @"daniel";
+        NSString *protocol = argc > 1
+            ? [[NSString stringWithUTF8String:argv[1]] uppercaseString] : @"SSH";
+        s.protocol = protocol;
+        s.host = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : @"127.0.0.1";
+        NSInteger defaultPort = [protocol isEqualToString:@"RDP"] ? 3389
+            : ([protocol isEqualToString:@"VNC"] ? 5900 : 22);
+        s.port = argc > 3 ? [[NSString stringWithUTF8String:argv[3]] integerValue] : defaultPort;
+        s.user = [protocol isEqualToString:@"SSH"] ? @"daniel" : @"";
         s.usePassword = NO;
-        s.keyPath = [NSString stringWithFormat:@"%@/Library/Application Support/ServerBoxLite/id_ed25519", NSHomeDirectory()];
+        s.keyPath = [protocol isEqualToString:@"SSH"]
+            ? [NSString stringWithFormat:@"%@/Library/Application Support/ServerBoxLite/id_ed25519", NSHomeDirectory()]
+            : @"";
         s.keyPath = [s.keyPath stringByStandardizingPath];
 
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);

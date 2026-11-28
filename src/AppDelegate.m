@@ -284,9 +284,10 @@
             attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold],
                          NSForegroundColorAttributeName: NSColor.labelColor}]];
     t1.attributedStringValue = as;
+    NSString *protocol = [s.protocol uppercaseString] ?: @"SSH";
     t2.stringValue = st && st.online
-        ? ([[s.protocol uppercaseString] isEqualToString:@"RDP"]
-           ? [NSString stringWithFormat:@"RDP · %@", s.host]
+        ? (![protocol isEqualToString:@"SSH"]
+           ? [NSString stringWithFormat:@"%@ · %@", protocol, s.host]
            : [NSString stringWithFormat:@"%@ · CPU %.0f%% · %@", s.host, MIN(st.cpuPercent, 999), SBFormatBytes(st.memUsed)])
         : [NSString stringWithFormat:@"%@ · %@", s.protocol ?: @"SSH", s.host];
     return cell;
@@ -324,6 +325,9 @@
             if ([[server.protocol uppercaseString] isEqualToString:@"RDP"]) {
                 [self openRDP:server];
                 return;
+            } else if ([[server.protocol uppercaseString] isEqualToString:@"VNC"]) {
+                [self openVNC:server];
+                return;
             }
             break;
         }
@@ -360,10 +364,15 @@
     _selectedIndex = row;
     Server *s = _servers[row];
     _detailTitle.stringValue = s.name ?: s.host;
-    _detailStatus.stringValue = [[s.protocol uppercaseString] isEqualToString:@"RDP"]
-        ? [NSString stringWithFormat:@"RDP · %@:%ld", s.host, (long)(s.port ?: 3389)]
-        : [NSString stringWithFormat:@"%@ · %@", s.host,
-           s.usePassword ? @"password" : @"SSH key"];
+    NSString *protocol = [s.protocol uppercaseString] ?: @"SSH";
+    if ([protocol isEqualToString:@"SSH"]) {
+        _detailStatus.stringValue = [NSString stringWithFormat:@"%@ · %@",
+                                     s.host, s.usePassword ? @"password" : @"SSH key"];
+    } else {
+        NSInteger defaultPort = [protocol isEqualToString:@"RDP"] ? 3389 : 5900;
+        _detailStatus.stringValue = [NSString stringWithFormat:@"%@ · %@:%ld",
+                                     protocol, s.host, (long)(s.port ?: defaultPort)];
+    }
     _statsView.server = s;
     _statsView.stats = _stats[s.uid];
     [_statsView reload];
@@ -381,6 +390,13 @@
         if (s) {
             if ([[s.protocol uppercaseString] isEqualToString:@"RDP"]) {
                 [self openRDP:s];
+                _detailTabs.selectedSegment = 0;
+                _detailIsTerminal = NO;
+                _termView.hidden = YES;
+                _statsView.hidden = NO;
+                return;
+            } else if ([[s.protocol uppercaseString] isEqualToString:@"VNC"]) {
+                [self openVNC:s];
                 _detailTabs.selectedSegment = 0;
                 _detailIsTerminal = NO;
                 _termView.hidden = YES;
@@ -426,6 +442,31 @@
         return;
     }
     [[NSWorkspace sharedWorkspace] openURL:url];
+}
+
+- (void)openVNC:(Server *)server {
+    NSString *host = server.host ?: @"";
+    if ([host containsString:@":"] && ![host hasPrefix:@"["])
+        host = [NSString stringWithFormat:@"[%@]", host];
+    NSInteger port = server.port ?: 5900;
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"vnc://%@:%ld",
+                                       host, (long)port]];
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    if (!url || ![workspace URLsForApplicationsToOpenURL:url].count) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"VNC client not found";
+        alert.informativeText = @"Install or enable Screen Sharing, or install a VNC viewer that supports vnc:// links.";
+        [alert addButtonWithTitle:@"OK"];
+        [alert runModal];
+        return;
+    }
+    if (![workspace openURL:url]) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"Could not open VNC connection";
+        alert.informativeText = @"The registered VNC client could not be launched.";
+        [alert addButtonWithTitle:@"OK"];
+        [alert runModal];
+    }
 }
 
 - (void)addServer:(id)sender {

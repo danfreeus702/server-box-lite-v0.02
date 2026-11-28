@@ -1,5 +1,10 @@
 #import "Probe.h"
 #import "Store.h"
+#import <sys/socket.h>
+#import <netdb.h>
+#import <arpa/inet.h>
+#import <fcntl.h>
+#import <unistd.h>
 
 #pragma mark - Remote probe script (POSIX sh, portable across Linux/macOS/BSD)
 
@@ -320,13 +325,67 @@ static void SBAddDisk(ServerStats *st, unsigned long long total, unsigned long l
 
 @end
 
+static BOOL SBTCPReachable(NSString *host, NSInteger port) {
+    struct addrinfo hints = {0}, *info = NULL;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    NSString *portString = [NSString stringWithFormat:@"%ld", (long)port];
+    if (getaddrinfo(host.UTF8String, portString.UTF8String, &hints, &info) != 0) return NO;
+
+    BOOL reachable = NO;
+    for (struct addrinfo *ai = info; ai; ai = ai->ai_next) {
+        int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+        int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
+        if (rc == 0) {
+            reachable = YES;
+        } else if (errno == EINPROGRESS) {
+            fd_set writefds;
+            FD_ZERO(&writefds);
+            FD_SET(fd, &writefds);
+            struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
+            if (select(fd + 1, NULL, &writefds, NULL, &tv) == 1) {
+                int error = 0;
+                socklen_t len = sizeof(error);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) == 0 && error == 0)
+                    reachable = YES;
+            }
+        }
+        close(fd);
+        if (reachable) break;
+    }
+    freeaddrinfo(info);
+    return reachable;
+}
+
 @implementation Probe
 
 + (void)probeServer:(Server *)srv done:(ProbeDone)done {
+    if ([[srv.protocol uppercaseString] isEqualToString:@"RDP"]) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            BOOL reachable = SBTCPReachable(srv.host, srv.port ?: 3389);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ServerStats *st = [[ServerStats alloc] init];
+                st.online = reachable;
+                st.hostLabel = srv.host;
+                st.osLabel = @"RDP";
+                st.err = reachable ? nil : @"RDP port is not reachable";
+                if (done) done(st);
+            });
+        });
+        return;
+    }
     [SBSSHRunner runSSHForServer:srv script:kProbeScript wantStats:YES timeout:20.0 done:done];
 }
 
 + (void)testServer:(Server *)srv done:(ProbeDone)done {
+    if ([[srv.protocol uppercaseString] isEqualToString:@"RDP"]) {
+        [self probeServer:srv done:done];
+        return;
+    }
     [SBSSHRunner runSSHForServer:srv script:kProbeScript wantStats:YES timeout:20.0 done:done];
 }
 

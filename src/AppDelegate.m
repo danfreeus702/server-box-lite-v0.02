@@ -11,6 +11,7 @@
 @property (strong) NSSplitView *split;
 @property (strong) NSTableView *table;
 @property (strong) NSMutableArray<Server *> *servers;
+@property (strong) NSMutableArray<Server *> *filteredServers;
 @property (strong) NSMutableDictionary<NSString *, ServerStats *> *stats; // uid -> stats
 @property (strong) NSMutableSet<NSString *> *probing;                     // uid set
 @property (strong) NSMutableDictionary<NSString *, TerminalSession *> *sessions;
@@ -19,6 +20,9 @@
 @property (strong) NSSegmentedControl *detailTabs;
 @property (strong) NSTimer *timer;
 @property (strong) NSPopUpButton *intervalPopup;
+@property (strong) NSSearchField *searchField;
+@property (strong) NSTextField *detailTitle;
+@property (strong) NSTextField *detailStatus;
 @property (nonatomic) NSInteger selectedIndex;
 @property (nonatomic) BOOL detailIsTerminal;
 @end
@@ -28,6 +32,7 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     NSArray *loaded = [[Store shared] loadServers];
     _servers = [loaded mutableCopy] ?: [NSMutableArray array];
+    _filteredServers = [_servers mutableCopy];
     _stats = [NSMutableDictionary dictionary];
     _probing = [NSMutableSet set];
     _sessions = [NSMutableDictionary dictionary];
@@ -47,7 +52,7 @@
 #pragma mark - UI construction
 
 - (void)buildWindow {
-    NSRect frame = NSMakeRect(0, 0, 980, 620);
+    NSRect frame = NSMakeRect(0, 0, 1080, 680);
     _window = [[NSWindow alloc] initWithContentRect:frame
                                           styleMask:NSWindowStyleMaskTitled |
                                                     NSWindowStyleMaskClosable |
@@ -56,7 +61,7 @@
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     _window.title = @"Server Box Lite";
-    _window.minSize = NSMakeSize(720, 460);
+    _window.minSize = NSMakeSize(820, 520);
     [_window center];
 
     _split = [[NSSplitView alloc] initWithFrame:_window.contentView.bounds];
@@ -67,22 +72,39 @@
     [_window.contentView addSubview:_split];
 
     // ----- sidebar -----
-    NSView *side = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 250, 620)];
+    NSView *side = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 250, 680)];
     side.autoresizingMask = NSViewHeightSizable;
+
+    NSView *sideHeader = [[NSView alloc] initWithFrame:NSMakeRect(0, 622, 250, 58)];
+    sideHeader.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    [side addSubview:sideHeader];
+
+    NSTextField *sideTitle = [NSTextField labelWithString:@"CONNECTIONS"];
+    sideTitle.frame = NSMakeRect(14, 34, 222, 16);
+    sideTitle.font = [NSFont systemFontOfSize:10 weight:NSFontWeightBold];
+    sideTitle.textColor = NSColor.secondaryLabelColor;
+    [sideHeader addSubview:sideTitle];
+
+    _searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(12, 6, 226, 26)];
+    _searchField.placeholderString = @"Search connections";
+    _searchField.autoresizingMask = NSViewWidthSizable;
+    [_searchField setTarget:self];
+    [_searchField setAction:@selector(searchChanged:)];
+    [sideHeader addSubview:_searchField];
 
     _table = [[NSTableView alloc] initWithFrame:NSZeroRect];
     NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"srv"];
-    col.width = 220;
+    col.width = 238;
     [_table addTableColumn:col];
     _table.headerView = nil;
-    _table.rowHeight = 46;
+    _table.rowHeight = 58;
     _table.style = NSTableViewStyleInset;
     _table.allowsEmptySelection = YES;
     _table.dataSource = self;
     _table.delegate = self;
     _table.target = self;
     _table.doubleAction = @selector(doubleClickedRow:);
-    NSScrollView *tsv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 42, 250, 620 - 42 - 42)];
+    NSScrollView *tsv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 54, 250, 568)];
     tsv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     tsv.documentView = _table;
     tsv.hasVerticalScroller = YES;
@@ -110,11 +132,28 @@
     NSView *detail = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 730, 620)];
     detail.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
-    _detailTabs = [NSSegmentedControl segmentedControlWithLabels:@[@"Dashboard", @"Terminal"]
+    NSView *detailHeader = [[NSView alloc] initWithFrame:NSMakeRect(0, detail.bounds.size.height - 96, detail.bounds.size.width, 96)];
+    detailHeader.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    [detail addSubview:detailHeader];
+
+    _detailTitle = [NSTextField labelWithString:@"Server overview"];
+    _detailTitle.frame = NSMakeRect(18, 58, 420, 24);
+    _detailTitle.font = [NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
+    _detailTitle.autoresizingMask = NSViewWidthSizable;
+    [detailHeader addSubview:_detailTitle];
+
+    _detailStatus = [NSTextField labelWithString:@"No connection selected"];
+    _detailStatus.frame = NSMakeRect(18, 39, 420, 17);
+    _detailStatus.font = [NSFont systemFontOfSize:11.5];
+    _detailStatus.textColor = NSColor.secondaryLabelColor;
+    _detailStatus.autoresizingMask = NSViewWidthSizable;
+    [detailHeader addSubview:_detailStatus];
+
+    _detailTabs = [NSSegmentedControl segmentedControlWithLabels:@[@"Overview", @"Terminal"]
                                                     trackingMode:NSSegmentSwitchTrackingSelectOne
                                                           target:self
                                                           action:@selector(tabChanged:)];
-    _detailTabs.frame = NSMakeRect(16, detail.bounds.size.height - 40, 220, 26);
+    _detailTabs.frame = NSMakeRect(18, 8, 210, 26);
     _detailTabs.autoresizingMask = NSViewMinYMargin;
     _detailTabs.selectedSegment = 0;
     [detail addSubview:_detailTabs];
@@ -122,12 +161,12 @@
     NSTextField *ivLabel = [NSTextField labelWithString:@"Auto-refresh:"];
     ivLabel.font = [NSFont systemFontOfSize:11.5];
     ivLabel.textColor = NSColor.secondaryLabelColor;
-    ivLabel.frame = NSMakeRect(detail.bounds.size.width - 220, detail.bounds.size.height - 36, 88, 18);
+    ivLabel.frame = NSMakeRect(detail.bounds.size.width - 220, 50, 88, 18);
     ivLabel.autoresizingMask = NSViewMinYMargin | NSViewMinXMargin;
     ivLabel.alignment = NSTextAlignmentRight;
     [detail addSubview:ivLabel];
 
-    _intervalPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(detail.bounds.size.width - 126, detail.bounds.size.height - 40, 112, 24)
+    _intervalPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(detail.bounds.size.width - 126, 46, 112, 24)
                                                 pullsDown:NO];
     [_intervalPopup addItemsWithTitles:@[@"Off", @"5 s", @"10 s", @"30 s", @"60 s"]];
     [_intervalPopup selectItemAtIndex:2];
@@ -136,17 +175,17 @@
     [_intervalPopup setAction:@selector(setIntervalFromPopup:)];
     [detail addSubview:_intervalPopup];
 
-    _statsView = [[StatsView alloc] initWithFrame:NSMakeRect(0, 0, 730, 620 - 46)];
+    _statsView = [[StatsView alloc] initWithFrame:NSMakeRect(0, 0, 730, 680 - 96)];
     _statsView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [detail addSubview:_statsView];
 
-    _termView = [[TerminalView alloc] initWithFrame:NSMakeRect(0, 0, 730, 620 - 46)];
+    _termView = [[TerminalView alloc] initWithFrame:NSMakeRect(0, 0, 730, 680 - 96)];
     _termView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _termView.hidden = YES;
     [detail addSubview:_termView];
 
     [_split addSubview:detail];
-    [_split setPosition:250 ofDividerAtIndex:0];
+    [_split setPosition:270 ofDividerAtIndex:0];
 
     [_window makeFirstResponder:_table];
     [_window makeKeyAndOrderFront:nil];
@@ -199,8 +238,12 @@
 
 #pragma mark - table
 
+- (IBAction)searchChanged:(NSSearchField *)sender {
+    [self rebuildTable];
+}
+
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tv {
-    return _servers.count;
+    return _filteredServers.count;
 }
 
 - (NSView *)tableView:(NSTableView *)tv viewForTableColumn:(NSTableColumn *)c row:(NSInteger)row {
@@ -223,7 +266,7 @@
         t2.lineBreakMode = NSLineBreakByTruncatingTail;
         [cell addSubview:t2];
     }
-    Server *s = _servers[row];
+    Server *s = _filteredServers[row];
     ServerStats *st = _stats[s.uid];
 
     NSTextField *t1 = [cell viewWithTag:1];
@@ -242,24 +285,60 @@
                          NSForegroundColorAttributeName: NSColor.labelColor}]];
     t1.attributedStringValue = as;
     t2.stringValue = st && st.online
-        ? [NSString stringWithFormat:@"%@ · CPU %.0f%% · %@", s.host, MIN(st.cpuPercent, 999), SBFormatBytes(st.memUsed)]
-        : (st && st.err ? st.err : s.host);
+        ? ([[s.protocol uppercaseString] isEqualToString:@"RDP"]
+           ? [NSString stringWithFormat:@"RDP · %@", s.host]
+           : [NSString stringWithFormat:@"%@ · CPU %.0f%% · %@", s.host, MIN(st.cpuPercent, 999), SBFormatBytes(st.memUsed)])
+        : [NSString stringWithFormat:@"%@ · %@", s.protocol ?: @"SSH", s.host];
     return cell;
 }
 
 - (void)rebuildTable {
+    NSString *query = [_searchField.stringValue stringByTrimmingCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!query.length) {
+        _filteredServers = [_servers mutableCopy];
+    } else {
+        _filteredServers = [NSMutableArray array];
+        for (Server *server in _servers) {
+            NSString *haystack = [NSString stringWithFormat:@"%@ %@ %@",
+                                  server.name ?: @"", server.host ?: @"", server.user ?: @""];
+            if ([haystack rangeOfString:query options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                [_filteredServers addObject:server];
+            }
+        }
+    }
     [_table reloadData];
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)n {
-    [self selectServer:_table.selectedRow];
+    NSInteger row = _table.selectedRow;
+    if (row < 0 || row >= (NSInteger)_filteredServers.count) {
+        [self selectServer:-1];
+        return;
+    }
+    Server *selected = _filteredServers[row];
+    for (NSInteger i = 0; i < (NSInteger)_servers.count; i++) {
+        if ([_servers[i].uid isEqualToString:selected.uid]) {
+            [self selectServer:i];
+            Server *server = _servers[i];
+            if ([[server.protocol uppercaseString] isEqualToString:@"RDP"]) {
+                [self openRDP:server];
+                return;
+            }
+            break;
+        }
+    }
 }
 
 - (void)doubleClickedRow:(id)sender {
     NSInteger r = _table.clickedRow;
-    if (r < 0 || r >= (NSInteger)_servers.count) return;
-    if (r != _selectedIndex) {
-        [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:r] byExtendingSelection:NO];
+    if (r < 0 || r >= (NSInteger)_filteredServers.count) return;
+    Server *selected = _filteredServers[r];
+    for (NSInteger i = 0; i < (NSInteger)_servers.count; i++) {
+        if ([_servers[i].uid isEqualToString:selected.uid]) {
+            [self selectServer:i];
+            break;
+        }
     }
     [self editSelectedServer];
 }
@@ -273,11 +352,18 @@
         _selectedIndex = -1;
         _statsView.server = nil;
         _statsView.stats = nil;
+        _detailTitle.stringValue = @"Server overview";
+        _detailStatus.stringValue = @"No connection selected";
         [_statsView reload];
         return;
     }
     _selectedIndex = row;
     Server *s = _servers[row];
+    _detailTitle.stringValue = s.name ?: s.host;
+    _detailStatus.stringValue = [[s.protocol uppercaseString] isEqualToString:@"RDP"]
+        ? [NSString stringWithFormat:@"RDP · %@:%ld", s.host, (long)(s.port ?: 3389)]
+        : [NSString stringWithFormat:@"%@ · %@", s.host,
+           s.usePassword ? @"password" : @"SSH key"];
     _statsView.server = s;
     _statsView.stats = _stats[s.uid];
     [_statsView reload];
@@ -292,7 +378,17 @@
     _statsView.hidden = term;
     if (term) {
         Server *s = (_selectedIndex >= 0 && _selectedIndex < (NSInteger)_servers.count) ? _servers[_selectedIndex] : nil;
-        if (s) [self ensureSessionFor:s];
+        if (s) {
+            if ([[s.protocol uppercaseString] isEqualToString:@"RDP"]) {
+                [self openRDP:s];
+                _detailTabs.selectedSegment = 0;
+                _detailIsTerminal = NO;
+                _termView.hidden = YES;
+                _statsView.hidden = NO;
+                return;
+            }
+            [self ensureSessionFor:s];
+        }
         [_window makeFirstResponder:_termView];
     }
 }
@@ -311,6 +407,26 @@
 }
 
 #pragma mark - actions
+
+- (void)openRDP:(Server *)server {
+    NSString *address = [NSString stringWithFormat:@"full%%20address=s%%3A%@%%3A%ld",
+                         server.host, (long)(server.port ?: 3389)];
+    if (server.user.length) {
+        address = [address stringByAppendingFormat:@"&username=s%%3A%@",
+                   [server.user stringByReplacingOccurrencesOfString:@" " withString:@"%20"]];
+    }
+    NSURL *url = [NSURL URLWithString:[@"rdp://" stringByAppendingString:address]];
+    NSArray *handlers = [[NSWorkspace sharedWorkspace] URLsForApplicationsToOpenURL:url];
+    if (!handlers.count) {
+        NSAlert *a = [[NSAlert alloc] init];
+        a.messageText = @"RDP client not found";
+        a.informativeText = @"Install Microsoft Remote Desktop or another app that registers the rdp:// URL scheme.";
+        [a addButtonWithTitle:@"OK"];
+        [a runModal];
+        return;
+    }
+    [[NSWorkspace sharedWorkspace] openURL:url];
+}
 
 - (void)addServer:(id)sender {
     AddSheetController *sheet = [[AddSheetController alloc] initWithServer:nil];
@@ -374,6 +490,7 @@
     if (_selectedIndex >= 0 && _selectedIndex < (NSInteger)_servers.count &&
         [_servers[_selectedIndex].uid isEqualToString:s.uid]) {
         _statsView.probing = YES;
+        _detailStatus.stringValue = [NSString stringWithFormat:@"Checking %@…", s.host];
         [_statsView reload];
     }
     [_table reloadData];
@@ -395,6 +512,9 @@
         [_servers[_selectedIndex].uid isEqualToString:s.uid]) {
         _statsView.probing = NO;
         _statsView.stats = _stats[s.uid];
+        _detailStatus.stringValue = st.online
+            ? [NSString stringWithFormat:@"Online · updated just now · %@", s.host]
+            : [NSString stringWithFormat:@"Offline · %@", s.host];
         [_statsView reload];
     }
     [_table reloadData];

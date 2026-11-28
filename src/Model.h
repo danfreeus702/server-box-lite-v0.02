@@ -4,6 +4,7 @@
 
 @interface Server : NSObject
 @property (copy) NSString *uid;
+@property (copy) NSString *protocol;
 @property (copy) NSString *name;
 @property (copy) NSString *host;
 @property (nonatomic) NSInteger port;

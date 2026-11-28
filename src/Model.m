@@ -4,6 +4,7 @@
 - (instancetype)init {
     if (self = [super init]) {
         _uid = [[NSUUID UUID] UUIDString];
+        _protocol = @"SSH";
         _port = 22;
         _usePassword = YES;
         _name = @"";
@@ -24,6 +25,7 @@
 - (NSDictionary *)toDict {
     return @{
         @"uid":      _uid ?: @"",
+        @"protocol": _protocol ?: @"SSH",
         @"name":     _name ?: @"",
         @"host":     _host ?: @"",
         @"port":     @(_port),
@@ -38,6 +40,7 @@
 + (instancetype)fromDict:(NSDictionary *)d {
     Server *s = [[Server alloc] init];
     if (d[@"uid"] && [d[@"uid"] length]) s.uid = d[@"uid"];
+    s.protocol    = [d[@"protocol"] isKindOfClass:NSString.class] ? d[@"protocol"] : @"SSH";
     s.name        = [d[@"name"] isKindOfClass:NSString.class] ? d[@"name"] : @"";
     s.host        = [d[@"host"] isKindOfClass:NSString.class] ? d[@"host"] : @"";
     s.port        = [d[@"port"] respondsToSelector:@selector(integerValue)] ? [d[@"port"] integerValue] : 22;

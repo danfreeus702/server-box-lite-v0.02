@@ -5,7 +5,7 @@
 @property (strong) NSTextField *nameField, *hostField, *portField, *userField;
 @property (strong) NSTextField *keyPathField, *resultLabel;
 @property (strong) NSSecureTextField *passwordField, *passphraseField;
-@property (strong) NSPopUpButton *authPopup;
+@property (strong) NSPopUpButton *authPopup, *protocolPopup;
 @property (strong) NSButton *saveButton, *testButton;
 @property (strong) Server *editing;
 @property (copy) void (^onSave)(Server *);
@@ -63,6 +63,13 @@
     _userField.placeholderString = @"root";
     [c addSubview:_userField];
 
+    y -= 32; label(@"Protocol", y);
+    _protocolPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x, y, 140, 24) pullsDown:NO];
+    [_protocolPopup addItemsWithTitles:@[@"SSH", @"RDP"]];
+    [_protocolPopup setTarget:self];
+    [_protocolPopup setAction:@selector(protocolChanged:)];
+    [c addSubview:_protocolPopup];
+
     y -= 32; label(@"Auth", y);
     _authPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x, y, 140, 24) pullsDown:NO];
     [_authPopup addItemsWithTitles:@[@"Password", @"SSH key"]];
@@ -114,11 +121,34 @@
     _hostField.stringValue = s.host ?: @"";
     _portField.stringValue = [NSString stringWithFormat:@"%ld", (long)(s.port ?: 22)];
     _userField.stringValue = s.user ?: @"root";
+    [_protocolPopup selectItemWithTitle:s.protocol ?: @"SSH"];
+    [self protocolChanged:nil];
     [_authPopup selectItemAtIndex:s.usePassword ? 0 : 1];
     _passwordField.stringValue = [s passwordPlain] ?: @"";
     _keyPathField.stringValue = s.keyPath ?: @"";
     _passphraseField.stringValue = [s passphrasePlain] ?: @"";
     [self authChanged:nil];
+}
+
+- (void)protocolChanged:(id)sender {
+    BOOL rdp = (_protocolPopup.indexOfSelectedItem == 1);
+    if (rdp && (_portField.stringValue.integerValue == 22 || !_portField.stringValue.length))
+        _portField.stringValue = @"3389";
+    if (!rdp && (_portField.stringValue.integerValue == 3389))
+        _portField.stringValue = @"22";
+
+    for (NSView *v in self.window.contentView.subviews) {
+        if ([v isKindOfClass:NSTextField.class]) {
+            NSString *text = [(NSTextField *)v stringValue];
+            if ([text isEqualToString:@"Auth"] || [text isEqualToString:@"Password"] ||
+                [text isEqualToString:@"Key path"] || [text isEqualToString:@"Key passphrase"])
+                v.hidden = rdp;
+        }
+    }
+    _authPopup.hidden = rdp;
+    _passwordField.hidden = rdp;
+    _keyPathField.hidden = rdp;
+    _passphraseField.hidden = rdp;
 }
 
 - (void)authChanged:(id)sender {
@@ -148,9 +178,11 @@
         return nil;
     }
     NSInteger port = _portField.stringValue.integerValue;
-    if (port <= 0 || port > 65535) port = 22;
+    BOOL rdp = (_protocolPopup.indexOfSelectedItem == 1);
+    if (port <= 0 || port > 65535) port = rdp ? 3389 : 22;
 
     Server *s = _editing ?: [[Server alloc] init];
+    s.protocol = rdp ? @"RDP" : @"SSH";
     s.name = _nameField.stringValue.length ? _nameField.stringValue : host;
     s.host = host;
     s.port = port;

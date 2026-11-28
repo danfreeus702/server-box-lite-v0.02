@@ -17,6 +17,9 @@ workflow with rendering that works on this machine.
 ## Features
 
 - **Server list** — add/edit/remove servers (name, host, port, user)
+- **SSH and RDP connections** — choose either protocol in the add/edit sheet
+- **Remmina-inspired layout** — searchable connection sidebar, overview header,
+  dashboard and terminal tabs
 - **Auth** — SSH key or password (password via OpenSSH askpass; stored
   base64-obfuscated in a `0600` file, not encrypted — use key auth where possible)
 - **Dashboard** — CPU %, load averages, memory, swap, disk mounts, OS, uptime

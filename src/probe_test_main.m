@@ -7,8 +7,10 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         Server *s = [[Server alloc] init];
         s.name = @"test";
+        BOOL rdpTest = argc > 1 && [[NSString stringWithUTF8String:argv[1]] isEqualToString:@"rdp"];
+        s.protocol = rdpTest ? @"RDP" : @"SSH";
         s.host = @"127.0.0.1";
-        s.port = 22;
+        s.port = rdpTest ? 3389 : 22;
         s.user = @"daniel";
         s.usePassword = NO;
         s.keyPath = [NSString stringWithFormat:@"%@/Library/Application Support/ServerBoxLite/id_ed25519", NSHomeDirectory()];

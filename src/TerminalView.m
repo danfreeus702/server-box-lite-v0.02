@@ -7,7 +7,7 @@
 #include <unistd.h>
 #include <signal.h>
 
-static const NSInteger kTermCols = 110;
+static const NSInteger kTermCols = 135;
 static const NSInteger kTermRows = 34;
 
 #pragma mark - TerminalSession

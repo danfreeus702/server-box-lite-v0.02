@@ -11,6 +11,7 @@
 @property (strong) NSSplitView *split;
 @property (strong) NSTableView *table;
 @property (strong) NSMutableArray<Server *> *servers;
+@property (strong) NSMutableArray<Server *> *terminalServers;
 @property (strong) NSMutableArray<Server *> *filteredServers;
 @property (strong) NSMutableDictionary<NSString *, ServerStats *> *stats; // uid -> stats
 @property (strong) NSMutableSet<NSString *> *probing;                     // uid set
@@ -18,6 +19,7 @@
 @property (strong) StatsView *statsView;
 @property (strong) TerminalView *termView;
 @property (strong) NSSegmentedControl *detailTabs;
+@property (strong) NSButton *closeTerminalButton;
 @property (strong) NSTimer *timer;
 @property (strong) NSPopUpButton *intervalPopup;
 @property (strong) NSSearchField *searchField;
@@ -27,6 +29,7 @@
 @property (strong) NSButton *connectButton;
 @property (nonatomic) NSInteger selectedIndex;
 @property (nonatomic) BOOL detailIsTerminal;
+@property (copy) NSString *activeTerminalUID;
 @end
 
 @implementation AppDelegate
@@ -35,6 +38,7 @@
     NSArray *loaded = [[Store shared] loadServers];
     _servers = [loaded mutableCopy] ?: [NSMutableArray array];
     _filteredServers = [_servers mutableCopy];
+    _terminalServers = [NSMutableArray array];
     _stats = [NSMutableDictionary dictionary];
     _probing = [NSMutableSet set];
     _sessions = [NSMutableDictionary dictionary];
@@ -54,7 +58,7 @@
 #pragma mark - UI construction
 
 - (void)buildWindow {
-    NSRect frame = NSMakeRect(0, 0, 1080, 680);
+    NSRect frame = NSMakeRect(0, 0, 1280, 680);
     _window = [[NSWindow alloc] initWithContentRect:frame
                                           styleMask:NSWindowStyleMaskTitled |
                                                     NSWindowStyleMaskClosable |
@@ -63,7 +67,7 @@
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     _window.title = @"Server Box Lite";
-    _window.minSize = NSMakeSize(820, 520);
+    _window.minSize = NSMakeSize(1020, 520);
     [_window center];
 
     _split = [[NSSplitView alloc] initWithFrame:_window.contentView.bounds];
@@ -131,7 +135,7 @@
     [_split setHoldingPriority:NSLayoutPriorityDefaultHigh + 1 forSubviewAtIndex:0];
 
     // ----- detail -----
-    NSView *detail = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 730, 620)];
+    NSView *detail = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1010, 620)];
     detail.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
     NSView *detailHeader = [[NSView alloc] initWithFrame:NSMakeRect(0, detail.bounds.size.height - 96, detail.bounds.size.width, 96)];
@@ -151,19 +155,28 @@
     _detailStatus.autoresizingMask = NSViewWidthSizable;
     [detailHeader addSubview:_detailStatus];
 
-    _detailTabs = [NSSegmentedControl segmentedControlWithLabels:@[@"Overview", @"Terminal"]
+    _detailTabs = [NSSegmentedControl segmentedControlWithLabels:@[@"Overview"]
                                                     trackingMode:NSSegmentSwitchTrackingSelectOne
                                                           target:self
                                                           action:@selector(tabChanged:)];
-    _detailTabs.frame = NSMakeRect(18, 8, 210, 26);
-    _detailTabs.autoresizingMask = NSViewMinYMargin;
+    _detailTabs.frame = NSMakeRect(18, 8, 580, 26);
+    _detailTabs.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     _detailTabs.selectedSegment = 0;
     [detail addSubview:_detailTabs];
 
     _connectButton = [NSButton buttonWithTitle:@"Open Terminal" target:self action:@selector(connectSelected:)];
-    _connectButton.frame = NSMakeRect(244, 8, 138, 26);
+    _connectButton.frame = NSMakeRect(610, 8, 138, 26);
+    _connectButton.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
     _connectButton.enabled = NO;
     [detail addSubview:_connectButton];
+
+    _closeTerminalButton = [NSButton buttonWithTitle:@"Close Tab"
+                                               target:self
+                                               action:@selector(closeCurrentTerminalTab:)];
+    _closeTerminalButton.frame = NSMakeRect(754, 8, 86, 26);
+    _closeTerminalButton.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    _closeTerminalButton.enabled = NO;
+    [detail addSubview:_closeTerminalButton];
 
     NSTextField *ivLabel = [NSTextField labelWithString:@"Auto-refresh:"];
     ivLabel.font = [NSFont systemFontOfSize:11.5];
@@ -182,11 +195,11 @@
     [_intervalPopup setAction:@selector(setIntervalFromPopup:)];
     [detail addSubview:_intervalPopup];
 
-    _statsView = [[StatsView alloc] initWithFrame:NSMakeRect(0, 0, 730, 680 - 96)];
+    _statsView = [[StatsView alloc] initWithFrame:NSMakeRect(0, 0, 1010, 680 - 96)];
     _statsView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [detail addSubview:_statsView];
 
-    _termView = [[TerminalView alloc] initWithFrame:NSMakeRect(0, 0, 730, 680 - 96)];
+    _termView = [[TerminalView alloc] initWithFrame:NSMakeRect(0, 0, 1010, 680 - 96)];
     _termView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _termView.hidden = YES;
     [detail addSubview:_termView];
@@ -359,10 +372,16 @@
         _selectedIndex = -1;
         _statsView.server = nil;
         _statsView.stats = nil;
-        _detailTitle.stringValue = @"Server overview";
-        _detailStatus.stringValue = @"No connection selected";
         _connectButton.enabled = NO;
         [_statsView reload];
+        if (!_activeTerminalUID.length) {
+            _detailTitle.stringValue = @"Server overview";
+            _detailStatus.stringValue = @"No connection selected";
+            _detailTabs.selectedSegment = 0;
+            _detailIsTerminal = NO;
+            _termView.hidden = YES;
+            _statsView.hidden = NO;
+        }
         return;
     }
     _selectedIndex = row;
@@ -383,49 +402,147 @@
     _statsView.server = s;
     _statsView.stats = _stats[s.uid];
     [_statsView reload];
-    if (_detailIsTerminal) {
-        if ([protocol isEqualToString:@"SSH"]) {
-            [self ensureSessionFor:s];
-        } else {
-            _detailTabs.selectedSegment = 0;
-            _detailIsTerminal = NO;
-            _termView.hidden = YES;
-            _statsView.hidden = NO;
-        }
+    if (_activeTerminalUID.length) {
+        if ([protocol isEqualToString:@"SSH"])
+            [self openTerminalForServer:s];
+        else
+            [self showOverviewTab];
     }
 }
 
-- (void)tabChanged:(id)sender {
-    BOOL term = (_detailTabs.selectedSegment == 1);
-    if (term == _detailIsTerminal) return;
-    _detailIsTerminal = term;
-    _termView.hidden = !term;
-    _statsView.hidden = term;
-    if (term) {
-        Server *s = (_selectedIndex >= 0 && _selectedIndex < (NSInteger)_servers.count) ? _servers[_selectedIndex] : nil;
-        if (s && ![[s.protocol uppercaseString] isEqualToString:@"SSH"]) {
-            _detailTabs.selectedSegment = 0;
-            _detailIsTerminal = NO;
-            _termView.hidden = YES;
-            _statsView.hidden = NO;
-            return;
-        }
-        if (s) [self ensureSessionFor:s];
-        [_window makeFirstResponder:_termView];
+- (void)updateTerminalTabs {
+    [_detailTabs setSegmentCount:(NSInteger)_terminalServers.count + 1];
+    [_detailTabs setLabel:@"Overview" forSegment:0];
+
+    NSInteger selected = 0;
+    for (NSUInteger i = 0; i < _terminalServers.count; i++) {
+        Server *server = _terminalServers[i];
+        NSString *label = server.name.length ? server.name : server.host;
+        [_detailTabs setLabel:label forSegment:(NSInteger)i + 1];
+        if ([server.uid isEqualToString:_activeTerminalUID])
+            selected = (NSInteger)i + 1;
     }
+
+    _detailTabs.selectedSegment = selected;
+    _closeTerminalButton.enabled = selected > 0;
+}
+
+- (void)showOverviewTab {
+    _activeTerminalUID = nil;
+    _detailIsTerminal = NO;
+    _detailTabs.selectedSegment = 0;
+    _closeTerminalButton.enabled = NO;
+    _termView.hidden = YES;
+    _statsView.hidden = NO;
+    [self selectServer:_selectedIndex];
+}
+
+- (void)tabChanged:(id)sender {
+    NSInteger segment = _detailTabs.selectedSegment;
+    if (segment <= 0) {
+        [self showOverviewTab];
+        return;
+    }
+
+    NSUInteger index = (NSUInteger)(segment - 1);
+    if (index >= _terminalServers.count) {
+        [self showOverviewTab];
+        return;
+    }
+
+    Server *server = _terminalServers[index];
+    _activeTerminalUID = server.uid;
+    _detailIsTerminal = YES;
+    _detailTitle.stringValue = server.name.length ? server.name : server.host;
+    _detailStatus.stringValue = [NSString stringWithFormat:@"SSH · %@:%ld",
+                                 server.host, (long)(server.port ?: 22)];
+    _termView.hidden = NO;
+    _statsView.hidden = YES;
+    _closeTerminalButton.enabled = YES;
+    [self ensureSessionFor:server];
+    [_window makeFirstResponder:_termView];
 }
 
 - (void)ensureSessionFor:(Server *)s {
     TerminalSession *sess = _sessions[s.uid];
     if (!sess || !sess.isRunning) {
         sess = [[TerminalSession alloc] initWithServer:s];
+        NSString *uid = [s.uid copy];
+        __weak typeof(self) weakSelf = self;
+        __weak TerminalSession *weakSession = sess;
         sess.onEnded = ^(NSString *reason) {
-            // mark in screen
-            [self->_sessions removeObjectForKey:s.uid];
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (strongSelf->_sessions[uid] == weakSession)
+                [strongSelf->_sessions removeObjectForKey:uid];
+            if ([strongSelf.activeTerminalUID isEqualToString:uid])
+                strongSelf.detailStatus.stringValue =
+                    [NSString stringWithFormat:@"SSH session ended: %@", reason ?: @"disconnected"];
         };
         _sessions[s.uid] = sess;
     }
     [_termView attachSession:sess];
+}
+
+- (void)openTerminalForServer:(Server *)server {
+    if (!server || ![[server.protocol uppercaseString] isEqualToString:@"SSH"]) return;
+
+    BOOL saved = NO;
+    for (Server *existing in _servers) {
+        if ([existing.uid isEqualToString:server.uid]) {
+            saved = YES;
+            break;
+        }
+    }
+    if (!saved) [_table deselectAll:nil];
+
+    NSUInteger index = [_terminalServers indexOfObjectPassingTest:
+        ^BOOL(Server *item, NSUInteger idx, BOOL *stop) {
+            return [item.uid isEqualToString:server.uid];
+        }];
+    if (index == NSNotFound) {
+        [_terminalServers addObject:server];
+        index = _terminalServers.count - 1;
+    } else {
+        _terminalServers[index] = server;
+    }
+
+    _activeTerminalUID = server.uid;
+    [self updateTerminalTabs];
+    _detailTabs.selectedSegment = (NSInteger)index + 1;
+    [self tabChanged:_detailTabs];
+}
+
+- (void)closeCurrentTerminalTab:(id)sender {
+    NSInteger segment = _detailTabs.selectedSegment;
+    if (segment <= 0) return;
+
+    NSUInteger index = (NSUInteger)(segment - 1);
+    if (index >= _terminalServers.count) return;
+    NSString *uid = _terminalServers[index].uid;
+    [_sessions[uid] shutdown];
+    [_sessions removeObjectForKey:uid];
+    [_terminalServers removeObjectAtIndex:index];
+    _activeTerminalUID = nil;
+    [self updateTerminalTabs];
+    [self showOverviewTab];
+}
+
+- (void)removeTerminalTabForUID:(NSString *)uid {
+    if (!uid.length) return;
+    [_sessions[uid] shutdown];
+    [_sessions removeObjectForKey:uid];
+    NSUInteger index = [_terminalServers indexOfObjectPassingTest:
+        ^BOOL(Server *item, NSUInteger idx, BOOL *stop) {
+            return [item.uid isEqualToString:uid];
+        }];
+    if (index == NSNotFound) return;
+
+    BOOL wasActive = [_activeTerminalUID isEqualToString:uid];
+    [_terminalServers removeObjectAtIndex:index];
+    if (wasActive) _activeTerminalUID = nil;
+    [self updateTerminalTabs];
+    if (wasActive) [self showOverviewTab];
 }
 
 #pragma mark - actions
@@ -439,8 +556,7 @@
     } else if ([protocol isEqualToString:@"VNC"]) {
         [self openVNC:server];
     } else {
-        _detailTabs.selectedSegment = 1;
-        [self tabChanged:_detailTabs];
+        [self openTerminalForServer:server];
     }
 }
 
@@ -503,6 +619,12 @@
     self.connectionSheet = sheet;
     __weak typeof(self) wself = self;
     __weak AddSheetController *weakSheet = sheet;
+    sheet.onOpenTerminal = ^(Server *server) {
+        __strong typeof(wself) strongSelf = wself;
+        if (!strongSelf) return;
+        [strongSelf openTerminalForServer:server];
+        [strongSelf releaseConnectionSheetAfterDismissal:weakSheet];
+    };
     [sheet beginSheetInWindow:_window
                        onSave:^(Server *srv) {
         __strong typeof(wself) strongSelf = wself;
@@ -526,6 +648,12 @@
     self.connectionSheet = sheet;
     __weak typeof(self) wself = self;
     __weak AddSheetController *weakSheet = sheet;
+    sheet.onOpenTerminal = ^(Server *server) {
+        __strong typeof(wself) strongSelf = wself;
+        if (!strongSelf) return;
+        [strongSelf openTerminalForServer:server];
+        [strongSelf releaseConnectionSheetAfterDismissal:weakSheet];
+    };
     [sheet beginSheetInWindow:_window
                        onSave:^(Server *srv) {
         __strong typeof(wself) strongSelf = wself;
@@ -549,9 +677,7 @@
     [a addButtonWithTitle:@"Cancel"];
     if ([a runModal] != NSAlertFirstButtonReturn) return;
 
-    TerminalSession *sess = _sessions[s.uid];
-    [sess shutdown];
-    [_sessions removeObjectForKey:s.uid];
+    [self removeTerminalTabForUID:s.uid];
     [_stats removeObjectForKey:s.uid];
     [_servers removeObjectAtIndex:_selectedIndex];
     [[Store shared] saveServers:_servers];
@@ -610,6 +736,7 @@
 
 - (void)applyInterval {
     [_timer invalidate];
+    _timer = nil;
     NSInteger idx = _intervalPopup ? _intervalPopup.indexOfSelectedItem : 2;
     NSTimeInterval secs = 0;
     switch (idx) {

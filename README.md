@@ -22,14 +22,18 @@ workflow with rendering that works on this machine.
 - **SSH, RDP, and VNC connections** — choose a protocol in the add/edit sheet;
   use Connect to open RDP/VNC in a registered macOS client; VNC verifies the RFB handshake
 - **Remmina-inspired layout** — searchable connection sidebar, overview header,
-  dashboard and terminal tabs
+  dashboard, and a wide terminal workspace
 - **Auth** — SSH key or password (password via OpenSSH askpass; stored
   base64-obfuscated in a `0600` file, not encrypted — use key auth where possible)
-- **Dashboard** — CPU %, load averages, memory, swap, disk mounts, OS, uptime
+- **Dashboard** — CPU %, load averages, memory, swap, disk mounts, OS, uptime,
+  and approximate RX/TX bytes per second across non-loopback interfaces (SSH)
 - **Auto-refresh** — off / 5 / 10 / 30 / 60 s (popup, top right) + manual Refresh
+- **Multi-tab SSH terminals** — browser-style tabs keep separate live sessions;
+  reopening a connection selects its existing tab, and closing a tab disconnects it
 - **Terminal** — real PTY (`ssh -tt`) with a minimal VT emulator (colors, cursor
   movement, screen clearing) — works for shells, `top`, logs, most TUI tools
-- **Test Connection** button in the add/edit sheet with clear error messages
+- **Test Connection** and **Open Terminal** actions in the add/edit sheet;
+  Open Terminal starts an interactive session without saving the connection
 - Works against Linux, macOS and BSD servers (portable POSIX probe script)
 
 ## First run
@@ -53,7 +57,9 @@ Click **＋**, fill in host/port/user, choose auth:
 - **SSH key** (recommended): path to a key authorized on the server, optional passphrase
 - **Password**: stored as described above
 
-Use **Test Connection** to verify before saving.
+Use **Test Connection** to verify before saving. **Open Terminal** starts an
+interactive SSH tab without saving the connection or its password. Use the
+main **Open Terminal** button for saved connections.
 
 RDP and VNC connections use the system app registered for `rdp://` or `vnc://`.
 VNC credentials are entered in the selected VNC viewer and are not stored by
@@ -87,3 +93,6 @@ No external dependencies. Source lives in `src/` (Objective-C, ARC):
 - CPU% on BSD/macOS hosts is a per-process sum (can lag instantaneous load);
   Linux hosts get exact /proc/stat deltas
 - Swap shown only when the server actually has swap configured
+- Network rates are aggregate host-interface counters sampled over about one
+  second, not per-connection throughput; they require SSH and are unavailable
+  for RDP/VNC sessions launched in external clients

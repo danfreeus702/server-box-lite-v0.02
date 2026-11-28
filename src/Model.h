@@ -34,6 +34,9 @@
 @property (nonatomic) double cpuPercent;     // 0..100
 @property (nonatomic) unsigned long long memTotal, memUsed;
 @property (nonatomic) unsigned long long swapTotal, swapUsed;
+@property (nonatomic) unsigned long long networkRxBytesPerSecond;
+@property (nonatomic) unsigned long long networkTxBytesPerSecond;
+@property (nonatomic) BOOL networkRateAvailable;
 // disk entries: dict with keys total, used (bytes), mount (string)
 @property (copy) NSArray<NSDictionary *> *disks;
 @property (nonatomic) BOOL partial;          // some fields missing

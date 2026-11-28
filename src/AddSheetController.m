@@ -9,7 +9,7 @@
 @property (strong) NSTextField *keyPathField, *resultLabel, *connectionNote;
 @property (strong) NSSecureTextField *passwordField, *passphraseField;
 @property (strong) NSPopUpButton *authPopup, *protocolPopup;
-@property (strong) NSButton *saveButton, *testButton;
+@property (strong) NSButton *saveButton, *testButton, *openTerminalButton;
 @property (strong) Server *editing;
 @property (copy) void (^onSave)(Server *);
 @property (copy) void (^onCancel)(void);
@@ -69,7 +69,7 @@
     _portField.frame = NSMakeRect(portX, 405, portWidth, 26);
     [content addSubview:_portField];
 
-    _userLabel = makeLabel(@"User name", NSMakeRect(left, 370, fullWidth, 18));
+    _userLabel = makeLabel(@"Username", NSMakeRect(left, 370, fullWidth, 18));
     _userField = [NSTextField textFieldWithString:@""];
     _userField.frame = NSMakeRect(left, 340, fullWidth, 24);
     _userField.placeholderString = @"root";
@@ -106,6 +106,12 @@
     _testButton = [NSButton buttonWithTitle:@"Test Connection" target:self action:@selector(test:)];
     _testButton.frame = NSMakeRect(left, 78, 144, 28);
     [content addSubview:_testButton];
+
+    _openTerminalButton = [NSButton buttonWithTitle:@"Open Terminal"
+                                             target:self
+                                             action:@selector(openTerminal:)];
+    _openTerminalButton.frame = NSMakeRect(left, 20, 128, 30);
+    [content addSubview:_openTerminalButton];
 
     _resultLabel = [NSTextField wrappingLabelWithString:@""];
     _resultLabel.frame = NSMakeRect(180, 72, 356, 40);
@@ -151,6 +157,7 @@
 - (void)protocolChanged:(id)sender {
     NSInteger index = _protocolPopup.indexOfSelectedItem;
     BOOL ssh = index == 0;
+    _openTerminalButton.hidden = !ssh;
     NSInteger defaultPort = ssh ? 22 : (index == 1 ? 3389 : 5900);
     NSInteger currentPort = _portField.stringValue.integerValue;
     if (currentPort == 22 || currentPort == 3389 || currentPort == 5900)
@@ -250,7 +257,7 @@
             if ([server.protocol isEqualToString:@"VNC"])
                 self.resultLabel.stringValue = @"VNC service detected.";
             else if ([server.protocol isEqualToString:@"RDP"])
-                self.resultLabel.stringValue = @"RDP port is reachable.";
+                self.resultLabel.stringValue = @"RDP server responded.";
             else
                 self.resultLabel.stringValue = [NSString stringWithFormat:@"Connected — %@%@",
                     stats.osLabel ?: @"SSH",
@@ -264,6 +271,14 @@
     Server *server = [self collectServer];
     if (!server) return;
     void (^callback)(Server *) = _onSave;
+    [self.window.sheetParent endSheet:self.window];
+    if (callback) callback(server);
+}
+
+- (void)openTerminal:(id)sender {
+    Server *server = [self collectServer];
+    if (!server || ![server.protocol isEqualToString:@"SSH"]) return;
+    void (^callback)(Server *) = self.onOpenTerminal;
     [self.window.sheetParent endSheet:self.window];
     if (callback) callback(server);
 }

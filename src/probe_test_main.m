@@ -14,7 +14,9 @@ int main(int argc, const char **argv) {
         NSInteger defaultPort = [protocol isEqualToString:@"RDP"] ? 3389
             : ([protocol isEqualToString:@"VNC"] ? 5900 : 22);
         s.port = argc > 3 ? [[NSString stringWithUTF8String:argv[3]] integerValue] : defaultPort;
-        s.user = [protocol isEqualToString:@"SSH"] ? @"daniel" : @"";
+        NSString *sshUser = NSProcessInfo.processInfo.environment[@"SBL_TEST_SSH_USER"];
+        s.user = [protocol isEqualToString:@"SSH"]
+            ? (sshUser.length ? sshUser : NSUserName()) : @"";
         s.usePassword = NO;
         s.keyPath = [protocol isEqualToString:@"SSH"]
             ? [NSString stringWithFormat:@"%@/Library/Application Support/ServerBoxLite/id_ed25519", NSHomeDirectory()]
@@ -34,12 +36,21 @@ int main(int argc, const char **argv) {
             printf("cpu %%       : %.1f\n", st.cpuPercent);
             printf("mem         : %s / %s\n", SBFormatBytes(st.memUsed).UTF8String, SBFormatBytes(st.memTotal).UTF8String);
             printf("swap        : %s / %s\n", SBFormatBytes(st.swapUsed).UTF8String, SBFormatBytes(st.swapTotal).UTF8String);
+            if ([protocol isEqualToString:@"SSH"]) {
+                printf("network     : %s\n", st.networkRateAvailable
+                    ? [NSString stringWithFormat:@"RX %@/s, TX %@/s (aggregate)",
+                       SBFormatBytes(st.networkRxBytesPerSecond),
+                       SBFormatBytes(st.networkTxBytesPerSecond)].UTF8String
+                    : "unavailable");
+            }
             for (NSDictionary *d in st.disks)
                 printf("disk %-10s: %s / %s\n", [d[@"mount"] UTF8String],
                        SBFormatBytes([d[@"used"] unsignedLongLongValue]).UTF8String,
                        SBFormatBytes([d[@"total"] unsignedLongLongValue]).UTF8String);
+            BOOL success = st.online &&
+                (![protocol isEqualToString:@"SSH"] || st.networkRateAvailable);
             dispatch_semaphore_signal(semBlock);
-            exit(0);
+            exit(success ? 0 : 1);
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{ printf("TIMED OUT\n"); exit(1); });

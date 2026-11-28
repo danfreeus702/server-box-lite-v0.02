@@ -9,6 +9,7 @@
 #import <sys/select.h>
 #import <sys/time.h>
 #import <string.h>
+#import <stdlib.h>
 
 #pragma mark - Remote probe script (POSIX sh, portable across Linux/macOS/BSD)
 
@@ -22,6 +23,17 @@ static NSString * const kProbeScript =
 @"if [ -z \"$load\" ]; then load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | sed 's/^ *//'); fi\n"
 @"echo \"__LOAD__${load}\"\n"
 @"echo \"__PHYSMEM__$( (sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.physmem 2>/dev/null) | head -n 1 )\"\n"
+@"net_snapshot() {\n"
+@"  if [ -r /proc/net/dev ]; then\n"
+@"    awk 'NR > 2 {name=$1; sub(/:$/, \"\", name); if (name != \"lo\") {rx += $2; tx += $10}} END {if (NR > 2) printf \"%.0f %.0f\", rx, tx}' /proc/net/dev\n"
+@"  elif command -v netstat >/dev/null 2>&1; then\n"
+@"    netstat -ibn 2>/dev/null | awk '\n"
+@"      NR == 1 {for (i=1; i<=NF; i++) {if ($i == \"Name\") n=i; if ($i == \"Network\") net=i; if ($i == \"Ibytes\") ib=i; if ($i == \"Obytes\") ob=i}; next}\n"
+@"      n && net && ib && ob && $n !~ /^lo/ && $net ~ /Link/ {name=$n; sub(/\\*$/, \"\", name); rx[name]=$(ib); tx[name]=$(ob); count++}\n"
+@"      END {for (name in rx) {r += rx[name]; t += tx[name]} if (count) printf \"%.0f %.0f\", r, t}'\n"
+@"  fi\n"
+@"}\n"
+@"net_before=$(net_snapshot)\n"
 @"if [ -r /proc/stat ]; then\n"
 @"  l1=$(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; print t, $5}' /proc/stat)\n"
 @"  sleep 1\n"
@@ -29,7 +41,10 @@ static NSString * const kProbeScript =
 @"  echo \"__CPU__$(echo $l1 $l2 | awk '{d=$3-$1; if(d>0) printf \"%.1f\", ((d-($4-$2))*100.0)/d; else printf \"0.0\"}')\"\n"
 @"else\n"
 @"  echo \"__CPU__$(ps -A -o %cpu= 2>/dev/null | awk '{s+=$1} END{printf \"%.1f\", s+0}')\"\n"
+@"  sleep 1\n"
 @"fi\n"
+@"net_after=$(net_snapshot)\n"
+@"echo \"__NET__${net_before} ${net_after}\"\n"
 @"if [ -r /proc/meminfo ]; then\n"
 @"  if command -v free >/dev/null 2>&1; then\n"
 @"    free -b 2>/dev/null | awk 'NR==2{a=($7!=\"\"?$7:$3); print \"__MEM__\"$2\" \"($2-a)}'\n"
@@ -57,7 +72,7 @@ static void SBParseLine(NSString *line, ServerStats *st) {
     static NSArray *keys;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        keys = @[@"__OS__", @"__HOST__", @"__UPTIME__", @"__CORES__", @"__LOAD__", @"__CPU__",
+        keys = @[@"__OS__", @"__HOST__", @"__UPTIME__", @"__CORES__", @"__LOAD__", @"__CPU__", @"__NET__",
                  @"__MEM__", @"__SWAP__", @"__VMSTAT__", @"__SWAPMAC__", @"__PHYSMEM__", @"__DONE__"];
     });
     NSString *key = nil;
@@ -86,6 +101,22 @@ static void SBParseLine(NSString *line, ServerStats *st) {
     } else if ([key isEqualToString:@"__CPU__"]) {
         double p = v.doubleValue;
         if (p >= 0 && p <= 10000) st.cpuPercent = MIN(p, 100.0);
+    } else if ([key isEqualToString:@"__NET__"]) {
+        NSArray<NSString *> *parts = [v componentsSeparatedByCharactersInSet:
+                                      [NSCharacterSet whitespaceCharacterSet]];
+        parts = [parts filteredArrayUsingPredicate:
+                 [NSPredicate predicateWithFormat:@"SELF != ''"]];
+        if (parts.count >= 4) {
+            unsigned long long rxBefore = strtoull(parts[0].UTF8String, NULL, 10);
+            unsigned long long txBefore = strtoull(parts[1].UTF8String, NULL, 10);
+            unsigned long long rxAfter = strtoull(parts[2].UTF8String, NULL, 10);
+            unsigned long long txAfter = strtoull(parts[3].UTF8String, NULL, 10);
+            if (rxAfter >= rxBefore && txAfter >= txBefore) {
+                st.networkRxBytesPerSecond = rxAfter - rxBefore;
+                st.networkTxBytesPerSecond = txAfter - txBefore;
+                st.networkRateAvailable = YES;
+            }
+        }
     } else if ([key isEqualToString:@"__MEM__"]) {
         NSArray *parts = [v componentsSeparatedByString:@" "];
         if (parts.count >= 2) {
@@ -329,25 +360,27 @@ static void SBAddDisk(ServerStats *st, unsigned long long total, unsigned long l
 
 @end
 
-static BOOL SBTCPReachable(NSString *host, NSInteger port, NSString *expectedBanner) {
-    if (!host.length || port <= 0 || port > 65535) return NO;
+static int SBTCPConnect(NSString *host, NSInteger port) {
+    if (!host.length || port <= 0 || port > 65535) return -1;
     struct addrinfo hints = {0}, *info = NULL;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     NSString *portString = [NSString stringWithFormat:@"%ld", (long)port];
-    if (getaddrinfo(host.UTF8String, portString.UTF8String, &hints, &info) != 0) return NO;
+    if (getaddrinfo(host.UTF8String, portString.UTF8String, &hints, &info) != 0) return -1;
 
-    BOOL reachable = NO;
+    int connectedFD = -1;
     for (struct addrinfo *ai = info; ai; ai = ai->ai_next) {
         int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) continue;
         int flags = fcntl(fd, F_GETFL, 0);
-        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            close(fd);
+            continue;
+        }
 
         int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
-        if (rc == 0) {
-            reachable = YES;
-        } else if (errno == EINPROGRESS) {
+        BOOL connected = rc == 0;
+        if (rc < 0 && errno == EINPROGRESS) {
             fd_set writefds;
             FD_ZERO(&writefds);
             FD_SET(fd, &writefds);
@@ -356,23 +389,71 @@ static BOOL SBTCPReachable(NSString *host, NSInteger port, NSString *expectedBan
                 int error = 0;
                 socklen_t len = sizeof(error);
                 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) == 0 && error == 0)
-                    reachable = YES;
+                    connected = YES;
             }
         }
-        if (reachable && expectedBanner.length) {
-            if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
-            struct timeval timeout = {.tv_sec = 2, .tv_usec = 0};
+        if (connected && fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0) {
+            struct timeval timeout = {.tv_sec = 3, .tv_usec = 0};
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-            char banner[4];
-            ssize_t count = recv(fd, banner, sizeof(banner), MSG_WAITALL);
-            reachable = count == sizeof(banner) &&
-                memcmp(banner, expectedBanner.UTF8String, sizeof(banner)) == 0;
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+            int noSigPipe = 1;
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
+            connectedFD = fd;
+            break;
         }
         close(fd);
-        if (reachable) break;
     }
     freeaddrinfo(info);
+    return connectedFD;
+}
+
+static BOOL SBTCPReachable(NSString *host, NSInteger port, NSString *expectedBanner) {
+    int fd = SBTCPConnect(host, port);
+    if (fd < 0) return NO;
+    BOOL reachable = YES;
+    if (expectedBanner.length) {
+        char banner[4];
+        ssize_t count = recv(fd, banner, sizeof(banner), MSG_WAITALL);
+        reachable = count == sizeof(banner) &&
+            memcmp(banner, expectedBanner.UTF8String, sizeof(banner)) == 0;
+    }
+    close(fd);
     return reachable;
+}
+
+static BOOL SBRDPHandshake(NSString *host, NSInteger port) {
+    static const uint8_t request[] = {
+        0x03, 0x00, 0x00, 0x13,
+        0x0e, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x08, 0x00, 0x0b, 0x00, 0x00, 0x00,
+    };
+    int fd = SBTCPConnect(host, port);
+    if (fd < 0) return NO;
+
+    size_t sent = 0;
+    while (sent < sizeof(request)) {
+        ssize_t count = send(fd, request + sent, sizeof(request) - sent, 0);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { close(fd); return NO; }
+        sent += (size_t)count;
+    }
+
+    uint8_t packet[256];
+    ssize_t headerBytes = recv(fd, packet, 4, MSG_WAITALL);
+    if (headerBytes != 4 || packet[0] != 0x03 || packet[1] != 0x00) {
+        close(fd);
+        return NO;
+    }
+    size_t packetLength = ((size_t)packet[2] << 8) | packet[3];
+    if (packetLength < 19 || packetLength > sizeof(packet)) {
+        close(fd);
+        return NO;
+    }
+    ssize_t bodyBytes = recv(fd, packet + 4, packetLength - 4, MSG_WAITALL);
+    close(fd);
+    if (bodyBytes != (ssize_t)(packetLength - 4)) return NO;
+    return packet[4] == 0x0e && packet[5] == 0xd0 &&
+        packet[11] == 0x02 && packet[13] == 0x08 && packet[14] == 0x00;
 }
 
 @implementation Probe
@@ -380,13 +461,13 @@ static BOOL SBTCPReachable(NSString *host, NSInteger port, NSString *expectedBan
 + (void)probeServer:(Server *)srv done:(ProbeDone)done {
     if ([[srv.protocol uppercaseString] isEqualToString:@"RDP"]) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            BOOL reachable = SBTCPReachable(srv.host, srv.port ?: 3389, nil);
+            BOOL reachable = SBRDPHandshake(srv.host, srv.port ?: 3389);
             dispatch_async(dispatch_get_main_queue(), ^{
                 ServerStats *st = [[ServerStats alloc] init];
                 st.online = reachable;
                 st.hostLabel = srv.host;
                 st.osLabel = @"RDP";
-                st.err = reachable ? nil : @"RDP port is not reachable";
+                st.err = reachable ? nil : @"RDP negotiation failed (not an RDP service or handshake rejected)";
                 if (done) done(st);
             });
         });

@@ -23,60 +23,81 @@ int main(int argc, const char **argv) {
 
         NSShadow *shadow = [[NSShadow alloc] init];
         shadow.shadowColor = [NSColor colorWithCalibratedWhite:0 alpha:0.28];
-        shadow.shadowBlurRadius = 42;
-        shadow.shadowOffset = NSMakeSize(0, -22);
+        shadow.shadowBlurRadius = 30;
+        shadow.shadowOffset = NSMakeSize(0, -14);
         [shadow set];
 
-        NSRect chassis = NSMakeRect(218, 112, 588, 800);
-        NSBezierPath *outer = SBPath(chassis, 74);
-        [[NSColor colorWithCalibratedRed:0.055 green:0.09 blue:0.20 alpha:1] setFill];
-        [outer fill];
-        [NSGraphicsContext restoreGraphicsState];
-
-        [NSGraphicsContext saveGraphicsState];
-        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-        [SBPath(chassis, 74) addClip];
-        NSGradient *panel = [[NSGradient alloc]
-            initWithStartingColor:[NSColor colorWithCalibratedRed:0.12 green:0.18 blue:0.32 alpha:1]
-            endingColor:[NSColor colorWithCalibratedRed:0.055 green:0.09 blue:0.20 alpha:1]];
-        [panel drawInRect:chassis angle:90];
-
-        NSBezierPath *top = [NSBezierPath bezierPath];
-        [top moveToPoint:NSMakePoint(282, 810)];
-        [top lineToPoint:NSMakePoint(742, 810)];
-        [[NSColor colorWithCalibratedWhite:1 alpha:0.14] setStroke];
-        top.lineWidth = 5;
-        [top stroke];
-
         for (NSInteger i = 0; i < 3; i++) {
-            CGFloat y = 618 - i * 224;
-            NSRect bay = NSMakeRect(270, y, 484, 164);
-            NSBezierPath *slot = SBPath(bay, 34);
-            [[NSColor colorWithCalibratedRed:0.20 green:0.27 blue:0.43 alpha:1] setFill];
-            [slot fill];
-            [[NSColor colorWithCalibratedWhite:1 alpha:0.12] setStroke];
-            slot.lineWidth = 4;
-            [slot stroke];
+            CGFloat y = 180 + i * 225;
+            NSRect chassis = NSMakeRect(192, y, 640, 205);
+            NSBezierPath *body = SBPath(chassis, 42);
+            NSGradient *metal = [[NSGradient alloc]
+                initWithStartingColor:[NSColor colorWithCalibratedRed:0.91 green:0.93 blue:0.96 alpha:1]
+                endingColor:[NSColor colorWithCalibratedRed:0.55 green:0.61 blue:0.68 alpha:1]];
+            [metal drawInBezierPath:body angle:90];
+            [[NSColor colorWithCalibratedWhite:1 alpha:0.62] setStroke];
+            body.lineWidth = 4;
+            [body stroke];
 
-            NSBezierPath *led = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(310, y + 60, 42, 42)];
-            [[NSColor colorWithCalibratedRed:0.24 green:0.91 blue:0.64 alpha:1] setFill];
-            [led fill];
+            NSRect face = NSMakeRect(197, y + 4, 630, 55);
+            NSBezierPath *front = SBPath(face, 28);
+            NSGradient *frontMetal = [[NSGradient alloc]
+                initWithStartingColor:[NSColor colorWithCalibratedRed:0.58 green:0.64 blue:0.71 alpha:1]
+                endingColor:[NSColor colorWithCalibratedRed:0.37 green:0.43 blue:0.51 alpha:1]];
+            [frontMetal drawInBezierPath:front angle:90];
 
-            NSBezierPath *activity = [NSBezierPath bezierPath];
-            [activity moveToPoint:NSMakePoint(402, y + 103)];
-            [activity lineToPoint:NSMakePoint(680, y + 103)];
-            [[NSColor colorWithCalibratedRed:0.49 green:0.78 blue:0.96 alpha:0.9] setStroke];
-            activity.lineWidth = 11;
-            activity.lineCapStyle = NSLineCapStyleRound;
-            [activity stroke];
+            for (NSInteger port = 0; port < 2; port++) {
+                NSRect portRect = NSMakeRect(264 + port * 66, y + 22, 38, 17);
+                NSBezierPath *usbPort = SBPath(portRect, 6);
+                [[NSColor colorWithCalibratedRed:0.16 green:0.20 blue:0.25 alpha:1] setFill];
+                [usbPort fill];
+                [[NSColor colorWithCalibratedWhite:1 alpha:0.32] setStroke];
+                usbPort.lineWidth = 2;
+                [usbPort stroke];
+            }
 
-            NSBezierPath *secondary = [NSBezierPath bezierPath];
-            [secondary moveToPoint:NSMakePoint(402, y + 61)];
-            [secondary lineToPoint:NSMakePoint(594, y + 61)];
-            [[NSColor colorWithCalibratedWhite:1 alpha:0.32] setStroke];
-            secondary.lineWidth = 8;
-            secondary.lineCapStyle = NSLineCapStyleRound;
-            [secondary stroke];
+            NSBezierPath *audioPort = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(410, y + 21, 19, 19)];
+            [[NSColor colorWithCalibratedRed:0.16 green:0.20 blue:0.25 alpha:1] setFill];
+            [audioPort fill];
+
+            NSBezierPath *indicator = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(758, y + 23, 14, 14)];
+            [[NSColor colorWithCalibratedRed:0.20 green:0.86 blue:0.70 alpha:1] setFill];
+            [indicator fill];
+
+            NSBezierPath *topHighlight = [NSBezierPath bezierPath];
+            [topHighlight moveToPoint:NSMakePoint(244, y + 179)];
+            [topHighlight lineToPoint:NSMakePoint(780, y + 179)];
+            [[NSColor colorWithCalibratedWhite:1 alpha:0.52] setStroke];
+            topHighlight.lineWidth = 4;
+            [topHighlight stroke];
+
+            [NSGraphicsContext saveGraphicsState];
+            NSAffineTransform *mirror = [NSAffineTransform transform];
+            NSAffineTransformStruct mirrorMatrix = { -1, 0, 0, 1, 1024, 0 };
+            [mirror setTransformStruct:mirrorMatrix];
+            [mirror concat];
+
+            NSBezierPath *leaf = [NSBezierPath bezierPath];
+            [leaf moveToPoint:NSMakePoint(512, y + 145)];
+            [leaf curveToPoint:NSMakePoint(535, y + 91)
+                controlPoint1:NSMakePoint(553, y + 139)
+                controlPoint2:NSMakePoint(546, y + 108)];
+            [leaf curveToPoint:NSMakePoint(478, y + 112)
+                controlPoint1:NSMakePoint(514, y + 62)
+                controlPoint2:NSMakePoint(478, y + 78)];
+            [leaf curveToPoint:NSMakePoint(512, y + 145)
+                controlPoint1:NSMakePoint(469, y + 137)
+                controlPoint2:NSMakePoint(489, y + 149)];
+            [[NSColor colorWithCalibratedRed:0.20 green:0.55 blue:0.49 alpha:1] setFill];
+            [leaf fill];
+
+            NSBezierPath *vein = [NSBezierPath bezierPath];
+            [vein moveToPoint:NSMakePoint(490, y + 105)];
+            [vein lineToPoint:NSMakePoint(522, y + 128)];
+            [[NSColor colorWithCalibratedRed:0.82 green:0.91 blue:0.86 alpha:0.85] setStroke];
+            vein.lineWidth = 3;
+            [vein stroke];
+            [NSGraphicsContext restoreGraphicsState];
         }
 
         [NSGraphicsContext restoreGraphicsState];

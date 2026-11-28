@@ -96,6 +96,15 @@ static NSColor *SBAccent(double frac) {
         return;
     }
 
+    [@"Network throughput" drawAtPoint:NSMakePoint(pad, y) withAttributes:h3];
+    NSString *networkSummary = st.networkRateAvailable
+        ? [NSString stringWithFormat:@"RX %@/s  ·  TX %@/s  ·  all non-loopback interfaces",
+           SBFormatBytes(st.networkRxBytesPerSecond),
+           SBFormatBytes(st.networkTxBytesPerSecond)]
+        : @"Unavailable on this host";
+    [networkSummary drawAtPoint:NSMakePoint(pad, y + 20) withAttributes:sub];
+    y += 48;
+
     CGFloat barW = w - 300;
     if (barW < 140) barW = w * 0.55;
 
